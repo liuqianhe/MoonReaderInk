@@ -10,6 +10,7 @@ import android.content.res.ColorStateList;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.BlendMode;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
@@ -20,6 +21,7 @@ import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
@@ -39,6 +41,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.InputStream;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
 import de.robv.android.xposed.XC_MethodHook;
@@ -97,11 +100,29 @@ public final class EInkTheme {
     private static volatile int SHELF_NAME_TV = 0x7f0903bd;
     // id/pvTopLine：选项页 ScrollView 的内容容器，模块设置入口挂在它末尾
     private static volatile int SETTINGS_ROOT = 0x7f0904e7;
+    // id/languageLay + id/pmLanguage：选项页底部「界面语言」下拉，原样式是 64dp 高、
+    // match_parent 宽的 holo 大框，比其它按钮明显大一截，扫描时单独收窄。
+    private static volatile int LANGUAGE_LAY = 0x7f090328;
+    private static volatile int PM_LANGUAGE = 0x7f09046b;
     // 阅读工具栏：上一章 / 进度条 / 百分比 / 下一章
     private static volatile int PRIOR_B2 = 0x7f0904b7;
     private static volatile int NEXT_B2 = 0x7f0903d3;
     private static volatile int TXT_SEEK = 0x7f09069a;
     private static volatile int TXT_PERCENT = 0x7f09069f;
+    // 10.9 阅读页顶/底工具栏按钮与抽屉上部菜单。
+    // 这些按钮 background 是系统 selector，bgDrawable 会给它套一圈黑框；
+    // 10.8 没命中这些 id 所以无框，10.9 id 重排后被扫到才冒出「多余方框」。
+    // 只对这些专用 id 清描边，保留白底与图标，其它页面按钮样式不动。
+    // 注意 id/sv 是通用 id（30+ 布局复用），绝不能用它做容器判断，否则误伤设置页。
+    private static volatile int READ_BTN_ROW = 0x7f090124;     // id/buttonsLay：底部六按钮行（专用）
+    private static volatile int DRAWER_BTN_LAY = 0x7f09011d;   // id/buttonLay：抽屉上部五个菜单项容器
+    private static volatile int DRAWER_BTN0 = 0x7f090117;      // id/button0~button4
+    private static volatile int DRAWER_BTN4 = 0x7f09011b;
+    // 顶部工具栏：返回 / 标题 / 笔 / 切换 / 更多；底部进度条行另含 nav_return
+    private static final int[] TOOL_NO_OUTLINE_IDS = {
+            0x7f09069f, 0x7f0906ad, 0x7f09044c, 0x7f090178, 0x7f090382, // txtBackLay/txtTitle/pdfPen/chromeSwitch/menuB
+            0x7f0904be, 0x7f0903da, 0x7f0906a6, 0x7f0906ab, 0x7f0903cc  // priorB2/nextB2/txtSeekBar01/txtTextViewPercent/nav_return
+    };
     // 文件列表日期 / 大小 / 类型（同一行 TextView，默认 #9e9e9e）
     private static volatile int FILE_DATE_TV = 0x7f090249;
     // 颜色选择器：预制色块与预览，必须保留原色（FFFFFF 不能被改成黑色）
@@ -113,6 +134,10 @@ public final class EInkTheme {
             0x7f0904ce, 0x7f0904cf, 0x7f0906d1
     };
     private static final String ENTRY_TAG = "moonreaderink_settings_entry";
+    // 抽屉底部四个按钮外面已经有整排的方框，按钮自身不要再描边。
+    // 用负数当 SparseArray key，避免和 App 自己用资源 id 当 key 的 tag 冲突。
+    private static final int TAG_KEY_NO_OUTLINE = -0x4d52524b;
+    private static final int TAG_KEY_LANG_SHRUNK = -0x4d52524c;
 
     private static volatile long sLastScan = 0L;
     private static volatile String sTargetPkg = "com.flyersoft.moonreaderp";
@@ -226,8 +251,9 @@ public final class EInkTheme {
 
         XC_MethodHook bgHook = new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam p) {
-                if (isColorSwatch((View) p.thisObject)) return;
-                p.args[0] = bgDrawable((Drawable) p.args[0]);
+                View v = (View) p.thisObject;
+                if (isColorSwatch(v)) return;
+                p.args[0] = bgDrawable((Drawable) p.args[0], v);
             }
         };
         hook(cl, "android.view.View", "setBackground", Drawable.class, bgHook);
@@ -394,6 +420,16 @@ public final class EInkTheme {
             tryHook(cl, cls, "setTrackTintList", ColorStateList.class, swTintHook);
             tryHook(cl, cls, "setThumbTintList", ColorStateList.class, swTintHook);
         }
+        // 10.9 的 MySwitch 用 trackDecoration（vector 描边，颜色取 ?colorOutline）
+        // 画开关外框，光改 trackTintList 只会把填充改白，外框仍是浅灰。
+        // 这里把装饰层 tint 钉成纯黑，OFF = 白底黑边 + 黑滑块。
+        tryHook(cl, "com.google.android.material.materialswitch.MaterialSwitch",
+                "setTrackDecorationTintList", ColorStateList.class,
+                new XC_MethodHook() {
+                    @Override protected void beforeHookedMethod(MethodHookParam p) {
+                        p.args[0] = ColorStateList.valueOf(BLACK);
+                    }
+                });
 
         // CheckBox / CheckedTextView：App 每次改状态或上色都强制刷成黑白 drawable，
         // 否则系统默认灰框与彩色/白色勾在墨水屏上几乎看不见。
@@ -439,6 +475,70 @@ public final class EInkTheme {
                         } catch (Throwable ignored) {}
                     }
                 });
+
+        // ---- 3.4 书架 / 列表阅读进度条 ----
+        // 反编译 com.flyersoft.views.ProgressViews.ProgressLineView.onDraw：
+        // App 先用 progressLineBackgroundColor(日间 #E0E0E0) 画整条轨道，再用
+        // progressLineColor(#1976D2 蓝) 从左画已读段。原来的主题漂白把蓝色段变白、
+        // 灰轨道被压成黑，视觉上变成「黑的越多=没读的越多」，正好相反。
+        // 这里完全接管网格 ProgressLineView 的绘制：浅灰整条轨道 + 黑色已读段，
+        // 方向与百分比一致。只碰这个自绘 View，不碰任何 ImageView / 书籍封面。
+        XC_MethodHook shelfProgressHook = new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                try {
+                    View v = (View) p.thisObject;
+                    Canvas c = (Canvas) p.args[0];
+                    int w = v.getWidth(), h = v.getHeight();
+                    if (w <= 0 || h <= 0) return;
+                    // View 实际高度只有 4px，画描边圆角矩形会被上下裁掉，
+                    // 所以直接画「浅灰整条轨道 + 黑色已读段」两个 FILL 圆角矩形。
+                    float cy = h / 2f;
+                    float half = Math.max(1f, cy - 0.5f);
+                    RectF full = new RectF(0f, cy - half, w, cy + half);
+
+                    Paint track = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    track.setColor(0xFFCFCFCF);
+                    track.setStyle(Paint.Style.FILL);
+                    c.drawRoundRect(full, half, half, track);
+
+                    // 10.8 字段叫 progress；10.9 混淆成 i（实测设备就是 10.9）。
+                    int progress = 0;
+                    for (String name : new String[]{"progress", "i"}) {
+                        try {
+                            progress = XposedHelpers.getIntField(v, name);
+                            break;
+                        } catch (Throwable ignored) {}
+                    }
+                    if (progress > 0) {
+                        float right = w * Math.min(100, progress) / 100f;
+                        RectF done = new RectF(0f, cy - half, right, cy + half);
+                        Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+                        fill.setColor(BLACK);
+                        fill.setStyle(Paint.Style.FILL);
+                        c.drawRoundRect(done, half, half, fill);
+                    }
+                    p.setResult(null); // 不再执行 App 原绘制（含旧的白/黑反色）
+                } catch (Throwable ignored) {}
+            }
+        };
+        tryHook(cl, "com.flyersoft.views.ProgressViews.ProgressLineView", "onDraw",
+                Canvas.class, shelfProgressHook);
+
+        // 列表模式的 ProgressNumberView 自带百分比文字，不能整段替换；
+        // 只在原绘制前把「已读黑 / 未读白」两个字段钉死。
+        XC_MethodHook listProgressHook = new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                try {
+                    Object v = p.thisObject;
+                    setField(v, "progressLineColor", Integer.valueOf(BLACK));
+                    setField(v, "k", Integer.valueOf(BLACK));
+                    setField(v, "progressLineBackgroundColor", Integer.valueOf(WHITE));
+                    setField(v, "l", Integer.valueOf(WHITE));
+                } catch (Throwable ignored) {}
+            }
+        };
+        tryHook(cl, "com.flyersoft.views.ProgressViews.ProgressNumberView", "onDraw",
+                Canvas.class, listProgressHook);
 
         // ---- 3.5 主界面汉堡抽屉开关动画：强制 animate=false，瞬时开合。
         // 只改 boolean 参数，不动 View / Drawable（手势拖动走 ViewDragHelper，不受影响）。
@@ -562,6 +662,8 @@ public final class EInkTheme {
                         FOLDERS_SCROLL);
                 DRAWER_BOTTOM = lookup(res, "drawerBottom", "id", DRAWER_BOTTOM);
                 SETTINGS_ROOT = lookup(res, "pvTopLine", "id", SETTINGS_ROOT);
+                LANGUAGE_LAY = lookup(res, "languageLay", "id", LANGUAGE_LAY);
+                PM_LANGUAGE = lookup(res, "pmLanguage", "id", PM_LANGUAGE);
                 DRAWER_OPT_TV = lookup(res, "optionsTv", "id", DRAWER_OPT_TV);
                 DRAWER_ABOUT_TV = lookup(res, "aboutTv", "id", DRAWER_ABOUT_TV);
                 DRAWER_DAY_TV = lookup(res, "dayTv", "id", DRAWER_DAY_TV);
@@ -572,6 +674,10 @@ public final class EInkTheme {
                 NEXT_B2 = lookup(res, "nextB2", "id", NEXT_B2);
                 TXT_SEEK = lookup(res, "txtSeekBar01", "id", TXT_SEEK);
                 TXT_PERCENT = lookup(res, "txtTextViewPercent", "id", TXT_PERCENT);
+                READ_BTN_ROW = lookup(res, "buttonsLay", "id", READ_BTN_ROW);
+                DRAWER_BTN_LAY = lookup(res, "buttonLay", "id", DRAWER_BTN_LAY);
+                DRAWER_BTN0 = lookup(res, "button0", "id", DRAWER_BTN0);
+                DRAWER_BTN4 = lookup(res, "button4", "id", DRAWER_BTN4);
                 FILE_DATE_TV = lookup(res, "fileDate", "id", FILE_DATE_TV);
                 FOLDER_ICON = lookup(res, "iconfolder", "drawable", FOLDER_ICON);
                 CB_CHECK_ANIM = lookup(res, "abc_btn_check_material_anim",
@@ -589,6 +695,23 @@ public final class EInkTheme {
     private static int lookup(Resources res, String name, String type, int fallback) {
         int id = res.getIdentifier(name, type, sTargetPkg);
         return id != 0 ? id : fallback;
+    }
+
+    /** 自绘进度条的字段读写：模块桩类没有 setIntField，直接用反射。 */
+    private static void setField(Object target, String name, Object value) {
+        Class<?> c = target.getClass();
+        while (c != null) {
+            try {
+                Field f = c.getDeclaredField(name);
+                f.setAccessible(true);
+                f.set(target, value);
+                return;
+            } catch (NoSuchFieldException e) {
+                c = c.getSuperclass();
+            } catch (Throwable ignored) {
+                return;
+            }
+        }
     }
 
     private static void scan(View decor) {
@@ -627,7 +750,26 @@ public final class EInkTheme {
             }
         }
         try {
-            if (id == DRAWER_BOTTOM) blackenDrawerLabels(v);
+            if (id == DRAWER_BOTTOM) {
+                blackenDrawerLabels(v);
+                stripDrawerButtonOutlines(v);
+            }
+            // 10.9 工具栏/抽屉上部菜单的「多余黑框」：这些按钮本来没有边框，
+            // bgDrawable 给系统 selector 背景套了 stroke。只处理专用 id，避免误伤其它页。
+            if (isToolNoOutline(id) || isDrawerMenuButton(id)) {
+                markNoOutline(v);
+            }
+            if (v instanceof ViewGroup && (id == READ_BTN_ROW || id == DRAWER_BTN_LAY)) {
+                stripToolOutlines((ViewGroup) v);
+            }
+            // LSPatch 下进度条行容器（id/sv）自身也被描了边，包住左右箭头和百分比
+            // 形成大圆角框。sv 是通用 id 不能直接匹配，改用结构特征：同时含
+            // priorB2 与 nextB2 两个子项的就是阅读进度条行，清掉容器自身的框。
+            if (v instanceof ViewGroup && isReaderSeekRow((ViewGroup) v)) {
+                markNoOutline(v);
+            }
+            if (id == LANGUAGE_LAY && v instanceof ViewGroup) shrinkLanguageRow((ViewGroup) v);
+            if (id == PM_LANGUAGE) shrinkLanguageSpinner(v);
             if (id == SETTINGS_ROOT && v instanceof ViewGroup) {
                 addSettingsEntry((ViewGroup) v);
             }
@@ -637,7 +779,7 @@ public final class EInkTheme {
 
         try {
             Drawable bg = v.getBackground();
-            Drawable fixed = bgDrawable(bg);
+            Drawable fixed = bgDrawable(bg, v);
             if (fixed != null && fixed != bg) v.setBackground(fixed);
 
             if (v instanceof TextView) {
@@ -788,6 +930,18 @@ public final class EInkTheme {
 
         @Override public int getIntrinsicWidth() { return w; }
         @Override public int getIntrinsicHeight() { return h; }
+
+        // LSPatch / Android 12+ 会在 setImageDrawable 之后再由 AppCompat 补一次
+        // 主题 tint（setImageTintList / setTintList / setColorFilter 任意一条），
+        // 把「白底黑描边 + 黑图标」整块染成实心圆饼（真机 Sony 10.8 上是紫色实心点）。
+        // 和 FabBookDrawable / ReaderArrowDrawable 一样拒收后续着色，锁死黑白描边；
+        // 位图本身已是黑白，拒收 tint 不影响海信 LSPosed 路径。
+        @Override public void setColorFilter(ColorFilter cf) {}
+        @Override public void setColorFilter(int color, PorterDuff.Mode mode) {}
+        @Override public void setTint(int tint) {}
+        @Override public void setTintList(ColorStateList tint) {}
+        @Override public void setTintMode(PorterDuff.Mode mode) {}
+        @Override public void setTintBlendMode(BlendMode mode) {}
     }
 
     /** 复制文本并把灰色 ForegroundColorSpan 改成黑色（span 会覆盖 setTextColor）。 */
@@ -887,6 +1041,9 @@ public final class EInkTheme {
     private static void fixReaderArrow(View v) {
         if (!(v instanceof ImageView)) return;
         ImageView iv = (ImageView) v;
+        // 10.9 上 priorB2/nextB2 的 selector 背景被 bgDrawable 描了边，
+        // 变成箭头外一圈多余圆角框；自绘箭头不需要它，先清掉（幂等）。
+        markNoOutline(iv);
         if (iv.getDrawable() instanceof ReaderArrowDrawable) return;
         int p = dp(iv.getResources(), 3);
         iv.setPadding(p, p, p, p);
@@ -1080,6 +1237,13 @@ public final class EInkTheme {
                     ((GradientDrawable) track).setStroke(2, BLACK);
                 }
             } catch (Throwable ignored) {}
+            // 装饰层（外框）单独上色：App 从 ?colorOutline 取到浅灰，
+            // 扫描时再主动刷一次纯黑，确保 OFF 态边框不是灰的。
+            try {
+                Method md = b.getClass().getMethod("setTrackDecorationTintList",
+                        ColorStateList.class);
+                md.invoke(b, ColorStateList.valueOf(BLACK));
+            } catch (Throwable ignored) {}
         } catch (Throwable ignored) {}
     }
 
@@ -1271,6 +1435,166 @@ public final class EInkTheme {
                     blackenDrawerLabels(c);
                 }
             }
+        } catch (Throwable ignored) {}
+    }
+
+    /**
+     * 抽屉底部四个按钮（含「最近阅读」那一格）外面已经有整排圆角方框，
+     * 按钮自己再描一遍边就成了「方框里套小方框」。只去掉这几个直接子项的描边，
+     * 抽屉里其它按钮（最近阅读 / 我的书架等）保持原来的包裹不变。
+     */
+    private static void stripDrawerButtonOutlines(View v) {
+        if (!(v instanceof ViewGroup)) return;
+        ViewGroup g = (ViewGroup) v;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View c = g.getChildAt(i);
+            c.setTag(TAG_KEY_NO_OUTLINE, Boolean.TRUE);
+            Drawable bg = c.getBackground();
+            if (bg != null) c.setBackground(clearStroke(bg));
+        }
+    }
+
+    /** id/button0~button4：抽屉上部「最近阅读 / 我的书架 / 我的文件 / 网上书店 / 书签」。 */
+    private static boolean isDrawerMenuButton(int id) {
+        return id >= DRAWER_BTN0 && id <= DRAWER_BTN4;
+    }
+
+    /** 结构判断：同时含 priorB2 / nextB2 的容器 = 阅读进度条行（id/sv 是通用名不能直接用）。 */
+    private static boolean isReaderSeekRow(ViewGroup g) {
+        boolean hasPrior = false, hasNext = false;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            int cid = g.getChildAt(i).getId();
+            if (cid == PRIOR_B2) hasPrior = true;
+            if (cid == NEXT_B2) hasNext = true;
+        }
+        return hasPrior && hasNext;
+    }
+
+    /** 阅读页顶/底工具栏的专用按钮 id：这些按钮不该有黑框。 */
+    private static boolean isToolNoOutline(int id) {
+        for (int i = 0; i < TOOL_NO_OUTLINE_IDS.length; i++) {
+            if (id == TOOL_NO_OUTLINE_IDS[i]) return true;
+        }
+        return false;
+    }
+
+    /**
+     * 去掉工具栏整行 / 抽屉上部菜单里每个按钮自身的多余黑框。
+     * 10.9 的这些按钮用系统 selector 做 background，被 bgDrawable 统一描了边，
+     * 而原生 10.8 与关闭主题时都没有框；这里只清它们的 stroke，白底填充和
+     * 黑白图标都保留。对容器本身及其直接子项都打 NO_OUTLINE，保证
+     * setBackground hook 之后再补描边时也被 clearStroke 拦下。
+     */
+    private static void stripToolOutlines(ViewGroup g) {
+        markNoOutline(g);
+        for (int i = 0; i < g.getChildCount(); i++) {
+            markNoOutline(g.getChildAt(i));
+        }
+    }
+
+    private static void markNoOutline(View v) {
+        if (v == null || Boolean.TRUE.equals(v.getTag(TAG_KEY_NO_OUTLINE))) return;
+        v.setTag(TAG_KEY_NO_OUTLINE, Boolean.TRUE);
+        Drawable bg = v.getBackground();
+        if (bg != null) v.setBackground(clearStroke(bg));
+    }
+
+    /**
+     * 抽屉上部菜单项的选中背景：App H3() 给选中项 setBackground 一个纯黑实心
+     * GradientDrawable（圆角胶囊），未选中则 setBackground 透明。主题把文字 /
+     * 图标改黑后，黑底黑字完全看不见。这里把黑色实心填充翻成白底黑描边，
+     * 保留选中态的视觉区分；非黑色的情况退回 clearStroke（去框保留填充）。
+     */
+    private static Drawable fixDrawerSelectedBg(Drawable d, boolean activated) {
+        if (d instanceof GradientDrawable) {
+            GradientDrawable g = (GradientDrawable) d.mutate();
+            if (activated) {
+                // 选中：白底黑描边胶囊，替代 App 的纯黑实心背景（黑底黑字看不见）。
+                g.setColor(WHITE);
+                g.setStroke(2, BLACK);
+            } else {
+                // 未选中：透明底、无描边（App 本来就是透明，显式清一遍防残留）。
+                g.setColor(Color.TRANSPARENT);
+                g.setStroke(0, Color.TRANSPARENT);
+            }
+            return g;
+        }
+        if (d instanceof StateListDrawable) {
+            StateListDrawable s = (StateListDrawable) d.mutate();
+            for (int i = 0; i < s.getStateCount(); i++) {
+                Drawable child = s.getStateDrawable(i);
+                if (child instanceof GradientDrawable) {
+                    GradientDrawable g = (GradientDrawable) child;
+                    g.setColor(activated ? WHITE : Color.TRANSPARENT);
+                    g.setStroke(activated ? 2 : 0, activated ? BLACK : Color.TRANSPARENT);
+                }
+            }
+            return s;
+        }
+        return d;
+    }
+
+    /** 把 drawable 的描边去掉，保留白色填充；StateListDrawable 逐个 child 处理。 */
+    private static Drawable clearStroke(Drawable d) {
+        if (d instanceof GradientDrawable) {
+            GradientDrawable g = (GradientDrawable) d.mutate();
+            g.setStroke(0, Color.TRANSPARENT);
+            return g;
+        }
+        if (d instanceof StateListDrawable) {
+            StateListDrawable s = (StateListDrawable) d.mutate();
+            for (int i = 0; i < s.getStateCount(); i++) {
+                Drawable child = s.getStateDrawable(i);
+                if (child instanceof GradientDrawable) {
+                    ((GradientDrawable) child).setStroke(0, Color.TRANSPARENT);
+                }
+            }
+            return s;
+        }
+        return d;
+    }
+
+    /** 「界面语言」整行原来是 64dp 高，压到 52dp 与相邻开关行协调。 */
+    private static void shrinkLanguageRow(ViewGroup row) {
+        try {
+            if (Boolean.TRUE.equals(row.getTag(TAG_KEY_LANG_SHRUNK))) return;
+            ViewGroup.LayoutParams lp = row.getLayoutParams();
+            if (lp == null) return;
+            int target = dp(row.getResources(), 52);
+            if (lp.height > target) lp.height = target;
+            row.setLayoutParams(lp);
+        } catch (Throwable ignored) {}
+    }
+
+    /**
+     * 「界面语言 System」下拉原样式 match_parent 宽 + 64dp 高的 holo 大框，
+     * 比下面的备份/恢复按钮大一圈。改为内容宽 + 40dp 高 + 细黑边白底胶囊。
+     */
+    private static void shrinkLanguageSpinner(View v) {
+        try {
+            if (Boolean.TRUE.equals(v.getTag(TAG_KEY_LANG_SHRUNK))) return;
+            ViewGroup.LayoutParams lp = v.getLayoutParams();
+            if (lp == null) return;
+            Resources res = v.getResources();
+            // PrefControlSpinner 样式带 layout_weight=8：只要 weight 还在，
+            // LinearLayout 就会把整行剩余宽度都塞给它，WRAP_CONTENT 根本不生效。
+            lp.width = dp(res, 160);
+            lp.height = dp(res, 40);
+            if (lp instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams llp = (LinearLayout.LayoutParams) lp;
+                llp.weight = 0f;
+                llp.setMargins(dp(res, 8), 0, dp(res, 12), 0);
+            }
+            v.setLayoutParams(lp);
+            v.setMinimumWidth(0);
+            v.setPadding(dp(res, 14), 0, dp(res, 14), 0);
+            GradientDrawable g = new GradientDrawable();
+            g.setShape(GradientDrawable.RECTANGLE);
+            g.setCornerRadius(dp(res, 14));
+            g.setColor(WHITE);
+            g.setStroke(2, BLACK);
+            v.setBackground(g);
+            v.setTag(TAG_KEY_LANG_SHRUNK, Boolean.TRUE);
         } catch (Throwable ignored) {}
     }
 
@@ -1563,7 +1887,46 @@ public final class EInkTheme {
     }
 
     private static Drawable bgDrawable(Drawable d) {
+        return bgDrawable(d, null);
+    }
+
+    private static Drawable bgDrawable(Drawable d, View v) {
         if (d == null) return null;
+        // 抽屉底部那排按钮外面已经有整排方框，自身不能再描边。
+        if (v != null && Boolean.TRUE.equals(v.getTag(TAG_KEY_NO_OUTLINE))) {
+            // 抽屉上部菜单（button0~4）选中态：App 的 H3() 用 setBackground 设一个
+            // 纯黑实心 GradientDrawable（黑底白字）。主题把文字改黑后就成了黑底黑字，
+            // 看不见。这里把黑色实心填充改成白底黑描边，保住「选中」的可辨识度。
+            if (isDrawerMenuButton(v.getId())) return fixDrawerSelectedBg(d, v.isActivated());
+            return clearStroke(d);
+        }
+        // LSPatch 下 setBackground 可能早于 applyTo 打 tag：按 id 直接兜底。
+        if (v != null && isDrawerMenuButton(v.getId())) {
+            return fixDrawerSelectedBg(d, v.isActivated());
+        }
+        // 10.9 阅读工具栏按钮原生无边框，LSPatch 下扫描可能晚于 setBackground，
+        // 单靠 tag 拦不住；这里按 id 再兜一层，命中就直接清描边。
+        // 注意：这里不能加 isDrawerMenuButton(v.getId()) 兜底——「我的书架」(button1)
+        // 的 selector 被二次 clearStroke 会把选中态染成黑色实心胶囊。抽屉去框只靠
+        // applyTo 里对 button0~button4 打 tag 那一次即可（debug 版已验证正常）。
+        if (v != null && isToolNoOutline(v.getId())) {
+            return clearStroke(d);
+        }
+        // 底部六按钮 / 抽屉菜单项自身无 id，改看父容器：属于这些专用容器的子项一律清框，
+        // 不依赖扫描时序（LSPatch 下 ViewStub inflate 可能晚于 scan）。
+        if (v != null && v.getParent() instanceof View) {
+            int pid = ((View) v.getParent()).getId();
+            // 只认这两个专用容器；千万别加 isDrawerMenuButton(pid)——
+            // 那会命中「我的书架」展开列表里的子项，把它们清成黑色实心胶囊。
+            if (pid == READ_BTN_ROW || pid == DRAWER_BTN_LAY) {
+                return clearStroke(d);
+            }
+        }
+        // 进度条行容器（id/sv，通用名）在 LSPatch 下自身被描边形成大圆角框；
+        // 用结构特征识别（同时含上一章/下一章子项），清掉它的描边。
+        if (v instanceof ViewGroup && isReaderSeekRow((ViewGroup) v)) {
+            return clearStroke(d);
+        }
         if (d instanceof ColorDrawable) {
             int c = ((ColorDrawable) d).getColor();
             int n = bgColor(c);

@@ -80,22 +80,22 @@ public class Hook implements IXposedHookLoadPackage {
             XposedBridge.log(TAG + ": 链接 Hook 已关闭，跳过注册（重启静读天下生效）");
             return;
         }
+        // 10.8 的注释弹窗是 com.flyersoft.views.PopupNoteLay.setText；
+        // 10.9 整个类被混淆（该类名已不存在），改为拦 android.widget.TextView.setText：
+        // fix() 只在文本带 URLSpan 时才改，两个版本通用，且不受 App 混淆影响。
+        XC_MethodHook linkHook = new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                try {
+                    fix(param, lpparam.classLoader);
+                } catch (Throwable t) {
+                    XposedBridge.log(TAG + ": fix failed: " + t);
+                }
+            }
+        };
         try {
             XposedHelpers.findAndHookMethod(
-                    "com.flyersoft.views.PopupNoteLay",
-                    lpparam.classLoader,
-                    "setText",
-                    CharSequence.class,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                            try {
-                                fix(param, lpparam.classLoader);
-                            } catch (Throwable t) {
-                                XposedBridge.log(TAG + ": fix failed: " + t);
-                            }
-                        }
-                    });
+                    "android.widget.TextView", lpparam.classLoader,
+                    "setText", CharSequence.class, linkHook);
             XposedBridge.log(TAG + ": hooked " + pkg);
         } catch (Throwable t) {
             XposedBridge.log(TAG + ": hook failed: " + t);
