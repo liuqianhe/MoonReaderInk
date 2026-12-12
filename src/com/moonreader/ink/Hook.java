@@ -22,8 +22,10 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  *  ② 「墨水屏主题」：EInkTheme 把彩色 / 深灰 UI 转成白底黑字。
  *
  * 同时支持两个包（Apktool M 只改 manifest 包名 / 名称，dex 类名与资源 id 不变）：
- *  com.flyersoft.moonreaderp   原版 10.8
- *  com.flyersoft.moonreaderps  用户改包名 / 名称做出来的共存版 10.8
+ *  com.flyersoft.moonreaderp   原版
+ *  com.flyersoft.moonreaderps  用户改包名 / 名称做出来的共存版
+ * 两者版本可能不同且都会升级；一律按「类 / 字段是否存在」探测实际版本，
+ * 不按包名预设 10.8 或 10.9，判定逻辑完全相同。
  *
  * 开关优先级：总开关 > 各功能开关；每个开关都是
  * 「persist 系统属性 > 目标 App 内嵌面板 prefs > 模块设置页 prefs > 默认开启」。

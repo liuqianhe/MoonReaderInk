@@ -121,7 +121,17 @@ public final class EInkTheme {
     // 顶部工具栏：返回 / 标题 / 笔 / 切换 / 更多；底部进度条行另含 nav_return
     private static final int[] TOOL_NO_OUTLINE_IDS = {
             0x7f09069f, 0x7f0906ad, 0x7f09044c, 0x7f090178, 0x7f090382, // txtBackLay/txtTitle/pdfPen/chromeSwitch/menuB
-            0x7f0904be, 0x7f0903da, 0x7f0906a6, 0x7f0906ab, 0x7f0903cc  // priorB2/nextB2/txtSeekBar01/txtTextViewPercent/nav_return
+            0x7f0904be, 0x7f0903da, 0x7f0906a6, 0x7f0906ab, 0x7f0903cc, // priorB2/nextB2/txtSeekBar01/txtTextViewPercent/nav_return
+            0x7f090393, 0x7f09038c  // mmMenu / mmB1：本地文件页顶部「更多 / 漏斗」按钮
+    };
+    // 10.9「本地文件」页无框容器：这些容器里的卡片 / 搜索 / 面包屑 / 星标按钮
+    // 原生背景是透明或 selectableItemBackground，本不该有边框；bgDrawable 的通用
+    // 加框逻辑会给它们套圈。按容器统一去框，比逐个 id 打补丁更能覆盖 10.9 新增控件。
+    // 用容器级而非控件级，避免新按钮加进来又冒出新框（用户要求「避免类似情况」）。
+    private static final int[] FILE_NO_OUTLINE_CONTAINERS = {
+            0x7f09038b, // id/mlocalList：本地文件列表（书籍行 / 文件夹行 / 收藏星标）
+            0x7f09025a, // id/filterLay：顶部搜索 + 漏斗 + 更多
+            0x7f0902cb  // id/horizontalScrollView1：路径面包屑横条
     };
     // 文件列表日期 / 大小 / 类型（同一行 TextView，默认 #9e9e9e）
     private static volatile int FILE_DATE_TV = 0x7f090249;
@@ -761,6 +771,10 @@ public final class EInkTheme {
             }
             if (v instanceof ViewGroup && (id == READ_BTN_ROW || id == DRAWER_BTN_LAY)) {
                 stripToolOutlines((ViewGroup) v);
+            }
+            // 10.9 本地文件页：列表 / 顶部工具栏 / 面包屑整棵子树统一去框。
+            if (v instanceof ViewGroup && isFileNoOutlineContainer(id)) {
+                markNoOutlineTree((ViewGroup) v);
             }
             // LSPatch 下进度条行容器（id/sv）自身也被描了边，包住左右箭头和百分比
             // 形成大圆角框。sv 是通用 id 不能直接匹配，改用结构特征：同时含
@@ -1470,6 +1484,25 @@ public final class EInkTheme {
         return hasPrior && hasNext;
     }
 
+    /** 10.9 本地文件页的「无框容器」：命中后整棵子树都不该有描边。 */
+    private static boolean isFileNoOutlineContainer(int id) {
+        for (int i = 0; i < FILE_NO_OUTLINE_CONTAINERS.length; i++) {
+            if (id == FILE_NO_OUTLINE_CONTAINERS[i]) return true;
+        }
+        return false;
+    }
+
+    /** 沿父链向上找：v 是否位于某个无框容器内（应对 setBackground 早于扫描）。 */
+    private static boolean isInsideFileNoOutline(View v) {
+        View p = v;
+        for (int depth = 0; depth < 8 && p != null; depth++) {
+            if (isFileNoOutlineContainer(p.getId())) return true;
+            android.view.ViewParent parent = p.getParent();
+            p = (parent instanceof View) ? (View) parent : null;
+        }
+        return false;
+    }
+
     /** 阅读页顶/底工具栏的专用按钮 id：这些按钮不该有黑框。 */
     private static boolean isToolNoOutline(int id) {
         for (int i = 0; i < TOOL_NO_OUTLINE_IDS.length; i++) {
@@ -1497,6 +1530,16 @@ public final class EInkTheme {
         v.setTag(TAG_KEY_NO_OUTLINE, Boolean.TRUE);
         Drawable bg = v.getBackground();
         if (bg != null) v.setBackground(clearStroke(bg));
+    }
+
+    /** 递归给整棵子树打无框标记（本地文件页容器用；避免逐个控件漏掉）。 */
+    private static void markNoOutlineTree(ViewGroup g) {
+        markNoOutline(g);
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View c = g.getChildAt(i);
+            markNoOutline(c);
+            if (c instanceof ViewGroup) markNoOutlineTree((ViewGroup) c);
+        }
     }
 
     /**
@@ -1910,6 +1953,11 @@ public final class EInkTheme {
         // 的 selector 被二次 clearStroke 会把选中态染成黑色实心胶囊。抽屉去框只靠
         // applyTo 里对 button0~button4 打 tag 那一次即可（debug 版已验证正常）。
         if (v != null && isToolNoOutline(v.getId())) {
+            return clearStroke(d);
+        }
+        // 10.9 本地文件页：位于无框容器内的 View 一律清描边（祖先后代判断，
+        // 覆盖列表卡片 / 星标 / 三点按钮 / 搜索 / 面包屑，含异步 inflate 的情况）。
+        if (v != null && isInsideFileNoOutline(v)) {
             return clearStroke(d);
         }
         // 底部六按钮 / 抽屉菜单项自身无 id，改看父容器：属于这些专用容器的子项一律清框，

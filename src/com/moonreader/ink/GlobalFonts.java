@@ -35,10 +35,11 @@ public final class GlobalFonts {
     private static final String TAG = "MoonReaderInk/Fonts";
     private static final String MODULE = "com.moonreader.ink";
     private static final String PROP = "persist.moonreader.ink.block_font";
-    // 10.8 原版 / Apktool M 共存版：未混淆的 com.flyersoft.tools.A。
+    // 未混淆的 com.flyersoft.tools.A（早期 10.8）；两个目标包都先按类存在性探测。
     private static final String FONT_CLASS = "com.flyersoft.tools.A";
-    // 10.9 官方版把整个工具类混淆成 z2.l，字体来源方法也改名：
+    // 10.9 把整个工具类混淆成 z2.l，字体来源方法也改名：
     //   Y1(String) 构建字体缓存（含 /system/fonts），Y2() 返回列表。
+    // 不按包名预设版本：原版 / 共存版都走「先 A 后 z2.l」的探测，谁存在用谁。
     // 类名按实测样本写死；未来版本再变就静默跳过本功能，不影响主题。
     private static final String FONT_CLASS_109 = "z2.l";
     private static volatile boolean sInstalled = false;
