@@ -1,11 +1,8 @@
 package com.moonreader.ink;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Context;
-import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
@@ -38,7 +35,6 @@ import android.widget.CompoundButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import java.io.InputStream;
 import java.lang.reflect.Field;
@@ -114,8 +110,6 @@ public final class EInkTheme {
     private static volatile int BOOK_NAME_TV = 0x7f09024d;
     // id/myBookName：书架网格（全部书籍）里的书名，App 默认 #616161 中灰
     private static volatile int SHELF_NAME_TV = 0x7f0903bd;
-    // id/pvTopLine：选项页 ScrollView 的内容容器，模块设置入口挂在它末尾
-    private static volatile int SETTINGS_ROOT = 0x7f0904e7;
     // id/languageLay + id/pmLanguage：选项页底部「界面语言」下拉，原样式是 64dp 高、
     // match_parent 宽的 holo 大框，比其它按钮明显大一截，扫描时单独收窄。
     private static volatile int LANGUAGE_LAY = 0x7f090328;
@@ -159,7 +153,6 @@ public final class EInkTheme {
             0x7f0904b1, 0x7f09018c, 0x7f0904d7,
             0x7f0904ce, 0x7f0904cf, 0x7f0906d1
     };
-    private static final String ENTRY_TAG = "moonreaderink_settings_entry";
     // 抽屉底部四个按钮外面已经有整排的方框，按钮自身不要再描边。
     // 用负数当 SparseArray key，避免和 App 自己用资源 id 当 key 的 tag 冲突。
     private static final int TAG_KEY_NO_OUTLINE = -0x4d52524b;
@@ -697,7 +690,6 @@ public final class EInkTheme {
                 FOLDERS_SCROLL = lookup(res, "horizontalScrollView1", "id",
                         FOLDERS_SCROLL);
                 DRAWER_BOTTOM = lookup(res, "drawerBottom", "id", DRAWER_BOTTOM);
-                SETTINGS_ROOT = lookup(res, "pvTopLine", "id", SETTINGS_ROOT);
                 LANGUAGE_LAY = lookup(res, "languageLay", "id", LANGUAGE_LAY);
                 PM_LANGUAGE = lookup(res, "pmLanguage", "id", PM_LANGUAGE);
                 DRAWER_OPT_TV = lookup(res, "optionsTv", "id", DRAWER_OPT_TV);
@@ -810,9 +802,6 @@ public final class EInkTheme {
             }
             if (id == LANGUAGE_LAY && v instanceof ViewGroup) shrinkLanguageRow((ViewGroup) v);
             if (id == PM_LANGUAGE) shrinkLanguageSpinner(v);
-            if (id == SETTINGS_ROOT && v instanceof ViewGroup) {
-                addSettingsEntry((ViewGroup) v);
-            }
         } catch (Throwable t) {
             XposedBridge.log(TAG + ": entry/drawer skipped: " + t);
         }
@@ -1671,108 +1660,6 @@ public final class EInkTheme {
             v.setBackground(g);
             v.setTag(TAG_KEY_LANG_SHRUNK, Boolean.TRUE);
         } catch (Throwable ignored) {}
-    }
-
-    /**
-     * 在「选项」页内容容器（id/pvTopLine）末尾放模块设置入口。
-     * 用 post 延迟添加，避免在 applyTo 递归遍历时改动 View 树；带 tag 判重幂等。
-     */
-    private static void addSettingsEntry(final ViewGroup root) {
-        if (hasEntry(root)) return;
-        root.post(new Runnable() {
-            @Override public void run() {
-                try {
-                    if (hasEntry(root)) return;
-                    Resources res = root.getResources();
-                    TextView entry = new TextView(root.getContext());
-                    entry.setTag(ENTRY_TAG);
-                    entry.setText("墨水屏模式 · 模块设置");
-                    entry.setTextColor(BLACK);
-                    entry.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-                    entry.setGravity(Gravity.CENTER);
-                    int pad = dp(res, 16);
-                    entry.setPadding(pad, dp(res, 18), pad, dp(res, 18));
-                    GradientDrawable g = new GradientDrawable();
-                    g.setCornerRadius(dp(res, 22));
-                    g.setColor(WHITE);
-                    g.setStroke(2, BLACK);
-                    entry.setBackground(g);
-                    entry.setOnClickListener(new View.OnClickListener() {
-                        @Override public void onClick(View v) {
-                            openSettings(v.getContext());
-                        }
-                    });
-                    ViewGroup.LayoutParams lp;
-                    if (root instanceof LinearLayout) {
-                        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
-                                LinearLayout.LayoutParams.MATCH_PARENT,
-                                LinearLayout.LayoutParams.WRAP_CONTENT);
-                        int m = dp(res, 22);
-                        llp.setMargins(m, dp(res, 12), m, dp(res, 32));
-                        lp = llp;
-                    } else {
-                        lp = new ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.WRAP_CONTENT);
-                    }
-                    root.addView(entry, lp);
-                } catch (Throwable t) {
-                    XposedBridge.log(TAG + ": 设置入口添加失败: " + t);
-                }
-            }
-        });
-    }
-
-    private static boolean hasEntry(ViewGroup root) {
-        for (int i = 0; i < root.getChildCount(); i++) {
-            if (ENTRY_TAG.equals(root.getChildAt(i).getTag())) return true;
-        }
-        return false;
-    }
-
-    /**
-     * 优先拉起模块 APK 的设置页；LSPatch 等无 Root 场景模块 APK 未单独安装，
-     * startActivity 会抛 ActivityNotFoundException，此时在目标 App 进程里直接弹
-     * 内嵌设置面板（开关写入目标 App 自己的 prefs，Hook 可直接读）。
-     */
-    private static void openSettings(Context ctx) {
-        try {
-            Intent i = new Intent();
-            i.setClassName("com.moonreader.ink", "com.moonreader.ink.SettingsActivity");
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            ctx.startActivity(i);
-            return;
-        } catch (Throwable ignored) {}
-        try {
-            SharedPreferences prefs = ctx.getSharedPreferences(
-                    SettingsUi.IN_APP_PREFS, Context.MODE_PRIVATE);
-            // 面板整体自绘黑白，不依赖目标 App / 系统主题（标题与按钮都可能带主题色）。
-            View panel = SettingsUi.build(ctx, prefs, true);
-            GradientDrawable frame = new GradientDrawable();
-            frame.setColor(WHITE);
-            frame.setStroke(3, BLACK);
-            panel.setBackground(frame);
-            AlertDialog d = new AlertDialog.Builder(ctx)
-                    .setView(panel)
-                    .setPositiveButton("关闭", null)
-                    .create();
-            if (d.getWindow() != null) {
-                // 与模块设置页一致：纯白窗口、不压暗背景（墨水屏避免深色遮罩）
-                d.getWindow().setBackgroundDrawable(new ColorDrawable(WHITE));
-                d.getWindow().setDimAmount(0f);
-            }
-            d.show();
-            try {
-                TextView btn = d.getButton(AlertDialog.BUTTON_POSITIVE);
-                if (btn != null) btn.setTextColor(BLACK);
-            } catch (Throwable ignored) {}
-        } catch (Throwable t) {
-            XposedBridge.log(TAG + ": 内嵌设置面板失败: " + t);
-            try {
-                Toast.makeText(ctx, "模块设置不可用：请安装模块 APK 或用框架管理器进入",
-                        Toast.LENGTH_LONG).show();
-            } catch (Throwable ignored) {}
-        }
     }
 
     private static GradientDrawable pill(int w, int h, int fill, int stroke) {

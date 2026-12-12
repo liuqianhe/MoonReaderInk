@@ -53,6 +53,17 @@ public class Hook implements IXposedHookLoadPackage {
     public void handleLoadPackage(final XC_LoadPackage.LoadPackageParam lpparam) throws Throwable {
         final String pkg = lpparam.packageName;
 
+        // 「模块设置」入口按钮：无条件安装，放在总开关判断之前。
+        // LSPatch 内置版没有独立模块 APK / 框架管理器入口，这个按钮是唯一入口；
+        // 若随总开关一起消失，用户关掉功能后就再也进不去开回来（自杀式开关）。
+        if (TARGET_MAIN.equals(pkg) || TARGET_COEXIST.equals(pkg)) {
+            try {
+                SettingsEntry.install(lpparam, pkg);
+            } catch (Throwable t) {
+                XposedBridge.log(TAG + ": settings entry failed (" + pkg + "): " + t);
+            }
+        }
+
         // 全局功能（屏蔽系统字体）先注册：不限制目标包，只要进程里有
         // com.flyersoft.tools.A#getLocalFontfaces 就生效；有独立开关。
         try {
