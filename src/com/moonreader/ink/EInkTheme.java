@@ -90,6 +90,11 @@ public final class EInkTheme {
     // 原生自带浅灰圆角边框 + 选中态高亮；主题不能碰它的 background，
     // 否则通用加框会变成粗黑框、clearStroke 又会把选中高亮一起抹掉。
     private static volatile int FILE_ROW_LAYOUT = 0x7f09024c;
+    // 文件列表行右侧的三点按钮 id/overflow1：10.8 = 0x7f09040c，10.9 = 0x7f090413。
+    // file_row.xml 里它是 fileLayout 的直接子 ImageView，背景 ?selectableItemBackground-
+    // Borderless 原生无框。列表项 inflate 时 setBackground 早于 attach，父链拿不到
+    // mlocalList 容器，只能按 id 即时清描边（与阅读工具栏同样的时序兜底）。
+    private static volatile int FILE_OVERFLOW = 0x7f090413;
     // 多选栏：mSelectBar（复制/移动/全选）与 mPasteBar（粘贴/新建/取消）。
     // 原生是一个整体圆角条，主题给容器和每个按钮都描了黑边 -> 多层方框 + 残缺。
     private static volatile int MSELECT_BAR = 0x7f090358;
@@ -685,6 +690,7 @@ public final class EInkTheme {
                 FAB_ICON = lookup(res, "fabIcon", "id", FAB_ICON);
                 TOPBAR = lookup(res, "topbar", "id", TOPBAR);
                 FILE_ROW_LAYOUT = lookup(res, "fileLayout", "id", FILE_ROW_LAYOUT);
+                FILE_OVERFLOW = lookup(res, "overflow1", "id", FILE_OVERFLOW);
                 MSELECT_BAR = lookup(res, "mSelectBar", "id", MSELECT_BAR);
                 MPASTE_BAR = lookup(res, "mPasteBar", "id", MPASTE_BAR);
                 ARROW2 = lookup(res, "arrow2", "drawable", ARROW2);
@@ -1987,6 +1993,13 @@ public final class EInkTheme {
         // 的 selector 被二次 clearStroke 会把选中态染成黑色实心胶囊。抽屉去框只靠
         // applyTo 里对 button0~button4 打 tag 那一次即可（debug 版已验证正常）。
         if (v != null && isToolNoOutline(v.getId())) {
+            return clearStroke(d);
+        }
+        // 本地文件行右侧三点按钮（overflow1）：列表项 inflate 时 setBackground 早于
+        // attach 到 mlocalList，下面的 isInsideFileNoOutline 父链此时为空、拦不住，
+        // 通用逻辑就给它画的黑框；滑动时新行复用再画一遍——就是「进入页面时下面几行
+        // 有框、滑动才一点点去掉」。按 id 即时清描边，和阅读工具栏同一套兜底。
+        if (v != null && v.getId() == FILE_OVERFLOW) {
             return clearStroke(d);
         }
         // 10.9 本地文件页：位于无框容器内的 View 一律清描边（祖先后代判断，
