@@ -1757,8 +1757,14 @@ public final class EInkTheme {
             int a = Color.alpha(c);
             if (a < 8) { px[i] = 0; continue; }
             if (isChromatic(c) && Color.blue(c) > Color.red(c) + 30) {
+                // 蓝/青色圆底（ai* 格式图标的圆底）→ 白
                 px[i] = Color.argb(a, 255, 255, 255);
-            } else if (lum(c) > 190) {
+            } else if (lum(c) > 235) {
+                // 纯白（文档轮廓 / 格式标签上的白字）→ 黑。
+                // 阈值原为 190，但 aitxt / aiunknow 的标签底是浅灰 lum≈197、
+                // 标签字是纯白 255——两者都 >190 被一起染黑，TXT 字和问号看不见，
+                // 整块糊成黑饼。提到 235：浅灰底归白、纯白字归黑，对比清晰。
+                // 对 aiepub 等蓝底白字图标无影响（底走彩色分支，字仍是纯白）。
                 px[i] = Color.argb(a, 0, 0, 0);
             } else {
                 int g = lum(c);
