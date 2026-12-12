@@ -4,7 +4,7 @@
     android:versionCode="11"
     android:versionName="2.1">
 
-    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="33" />
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="33" />
 
     <application
         android:label="@string/app_name"

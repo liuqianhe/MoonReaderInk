@@ -7,7 +7,6 @@ import android.content.res.ColorStateList;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.BlendMode;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
@@ -169,6 +168,12 @@ public final class EInkTheme {
         // 模块代码按进程加载：每个目标 App 进程各有自己的一份静态字段。
         sTargetPkg = targetPkg;
         sIdsResolved = false;
+        // Android 12+ AppCompat 会给 ImageView 补 setTintBlendMode；我们的自绘 Drawable
+        // 必须拒收，否则白底黑描边徽标被整块染色。setTintBlendMode 是 API 29 方法，
+        // 不能在 Drawable 子类里直接 override（BlendMode 类型在 Android 8 不存在会崩）。
+        // 这里动态 hook：反射取 BlendMode.class（API<29 取不到就跳过），命中我们自己的
+        // Drawable 时吞掉调用；API 26/28 上 Drawable 没这个方法，hook 找不到会自动跳过。
+        hookTintBlendMode(cl);
         // ---- 1. 资源取色
         XC_MethodHook colorHook = new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam p) {
@@ -970,7 +975,9 @@ public final class EInkTheme {
         @Override public void setTint(int tint) {}
         @Override public void setTintList(ColorStateList tint) {}
         @Override public void setTintMode(PorterDuff.Mode mode) {}
-        @Override public void setTintBlendMode(BlendMode mode) {}
+        // setTintBlendMode(BlendMode) 是 API 29 才有的方法，参数类型 android.graphics.BlendMode
+        // 在 Android 8 (API 26) 不存在——若在此 override，ART 验证类时会因找不到类型而崩溃。
+        // Android 12+ 的 blend tint 拒收改由 install() 里的 hookTintBlendMode() 动态处理。
     }
 
     /** 复制文本并把灰色 ForegroundColorSpan 改成黑色（span 会覆盖 setTextColor）。 */
@@ -1969,6 +1976,33 @@ public final class EInkTheme {
         try {
             XposedHelpers.findAndHookMethod(cls, cl, method, args);
         } catch (Throwable ignored) {}
+    }
+
+    /**
+     * Android 12+ 拒收 blend tint：hook Drawable.setTintBlendMode(BlendMode)，
+     * 对模块自绘的 Drawable 吞掉调用（否则黑白描边被 AppCompat 整块染色）。
+     * 用反射取 BlendMode.class 而不是直接 import——Android 8 (API 26) 无此类，
+     * 直接引用会让 Drawable 子类在类验证时崩溃；这里取不到就整体跳过（API<29 本就没这方法）。
+     */
+    private static void hookTintBlendMode(ClassLoader cl) {
+        try {
+            final Class<?> blend = Class.forName("android.graphics.BlendMode");
+            XposedHelpers.findAndHookMethod(
+                    "android.graphics.drawable.Drawable", cl, "setTintBlendMode",
+                    blend, new XC_MethodHook() {
+                        @Override protected void beforeHookedMethod(MethodHookParam p) {
+                            try {
+                                Object self = p.thisObject;
+                                if (self != null && self.getClass().getName()
+                                        .startsWith("com.moonreader.ink.")) {
+                                    p.setResult(null); // 拒收，不执行原染色逻辑
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                    });
+        } catch (Throwable ignored) {
+            // API<29：Drawable 没有 setTintBlendMode / 无 BlendMode 类，跳过即可。
+        }
     }
 
     /** 面包屑小三角：替换 R.drawable.arrow2 的纯黑 chevron（bounds 由 App 调用 setBounds 设置）。 */
