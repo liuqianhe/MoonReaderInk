@@ -83,6 +83,17 @@ public final class EInkTheme {
     private static volatile int FOLDER_ICON = 0x7f0801cb;
     private static volatile int CB_CHECK_ANIM = 0x7f080031;
     private static volatile int CB_CHECK = 0x7f080030;
+    // 多选（ActionMode）顶栏：原生是黑底白图标，主题把图标染黑后会「全黑看不见」。
+    // 10.8 = 0x7f090660，10.9 = 0x7f09066c，按资源名动态解析。
+    private static volatile int TOPBAR = 0x7f090660;
+    // 文件列表「行」容器 id/fileLayout：10.8 = 0x7f09024c，10.9 = 0x7f09024d。
+    // 原生自带浅灰圆角边框 + 选中态高亮；主题不能碰它的 background，
+    // 否则通用加框会变成粗黑框、clearStroke 又会把选中高亮一起抹掉。
+    private static volatile int FILE_ROW_LAYOUT = 0x7f09024c;
+    // 多选栏：mSelectBar（复制/移动/全选）与 mPasteBar（粘贴/新建/取消）。
+    // 原生是一个整体圆角条，主题给容器和每个按钮都描了黑边 -> 多层方框 + 残缺。
+    private static volatile int MSELECT_BAR = 0x7f090358;
+    private static volatile int MPASTE_BAR = 0x7f090356;
     // id/horizontalScrollView1：面包屑所在的固定容器，分割线只画在它底部
     private static volatile int FOLDERS_SCROLL = 0x7f0902c6;
     // id/drawerBottom：侧边抽屉底部那排按钮（设置选项 / 软件说明 / 晚上模式 / 退出）
@@ -253,7 +264,12 @@ public final class EInkTheme {
         // ---- 2. View / TextView / ImageView setter
         XC_MethodHook bgColorHook = new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam p) {
-                if (isColorSwatch((View) p.thisObject)) return;
+                View v = (View) p.thisObject;
+                if (isColorSwatch(v)) return;
+                // 多选（ActionMode）顶栏：App 用 getSelectedBarColor() 设深色底 + 白图标，
+                // 主题把图标统一染黑后就变成「全黑看不见」。强制白底让黑图标可见，
+                // 与整体白底黑字的墨水屏风格一致（普通态本来就是白底，不受影响）。
+                if (v.getId() == TOPBAR) { p.args[0] = WHITE; return; }
                 p.args[0] = bgColor((Integer) p.args[0]);
             }
         };
@@ -667,6 +683,10 @@ public final class EInkTheme {
                 FAB_LAY = lookup(res, "fabLay", "id", FAB_LAY);
                 FAB_BOTTOM = lookup(res, "fabBottom", "id", FAB_BOTTOM);
                 FAB_ICON = lookup(res, "fabIcon", "id", FAB_ICON);
+                TOPBAR = lookup(res, "topbar", "id", TOPBAR);
+                FILE_ROW_LAYOUT = lookup(res, "fileLayout", "id", FILE_ROW_LAYOUT);
+                MSELECT_BAR = lookup(res, "mSelectBar", "id", MSELECT_BAR);
+                MPASTE_BAR = lookup(res, "mPasteBar", "id", MPASTE_BAR);
                 ARROW2 = lookup(res, "arrow2", "drawable", ARROW2);
                 FOLDERS_SCROLL = lookup(res, "horizontalScrollView1", "id",
                         FOLDERS_SCROLL);
@@ -1484,11 +1504,14 @@ public final class EInkTheme {
         return hasPrior && hasNext;
     }
 
-    /** 10.9 本地文件页的「无框容器」：命中后整棵子树都不该有描边。 */
+    /** 10.9 本地文件页 / 多选栏的「无框容器」：命中后整棵子树都不该有描边。 */
     private static boolean isFileNoOutlineContainer(int id) {
         for (int i = 0; i < FILE_NO_OUTLINE_CONTAINERS.length; i++) {
             if (id == FILE_NO_OUTLINE_CONTAINERS[i]) return true;
         }
+        // 多选栏：原生是一整条圆角白底 + 无框文字按钮，主题给按钮和容器都描了黑边，
+        // 出现「按钮各自方框 + 右侧整体外框 + 显示不全」。按容器去框恢复原生。
+        if (id == MSELECT_BAR || id == MPASTE_BAR) return true;
         return false;
     }
 
@@ -1527,6 +1550,9 @@ public final class EInkTheme {
 
     private static void markNoOutline(View v) {
         if (v == null || Boolean.TRUE.equals(v.getTag(TAG_KEY_NO_OUTLINE))) return;
+        // 文件行必须保留原生 background：它的浅灰描边是原生样式，选中时 App 换成
+        // 高亮色。给行打 NO_OUTLINE 会清掉高亮（长按不显选中），所以整行跳过。
+        if (v.getId() == FILE_ROW_LAYOUT) return;
         v.setTag(TAG_KEY_NO_OUTLINE, Boolean.TRUE);
         Drawable bg = v.getBackground();
         if (bg != null) v.setBackground(clearStroke(bg));
@@ -1935,6 +1961,14 @@ public final class EInkTheme {
 
     private static Drawable bgDrawable(Drawable d, View v) {
         if (d == null) return null;
+        // 多选顶栏背景：无论 App 设成什么深色，都压成纯白底（无描边）。
+        // 否则主题把白图标染黑后会黑底黑字看不见。
+        if (v != null && v.getId() == TOPBAR) return new ColorDrawable(WHITE);
+        // 文件列表「行」：原生 background 就是浅灰圆角框，长按选中时 App 换成
+        // 高亮色（灰底/深色描边）。这个背景必须原样透传——通用逻辑给它描黑边就成
+        // 「多余方框」，clearStroke 又把选中高亮一起抹掉（长按不高亮）。
+        // 行内文字 / 图标的黑白化在 applyTo 里单独处理，不依赖背景 drawable。
+        if (v != null && v.getId() == FILE_ROW_LAYOUT) return d;
         // 抽屉底部那排按钮外面已经有整排方框，自身不能再描边。
         if (v != null && Boolean.TRUE.equals(v.getTag(TAG_KEY_NO_OUTLINE))) {
             // 抽屉上部菜单（button0~4）选中态：App 的 H3() 用 setBackground 设一个
