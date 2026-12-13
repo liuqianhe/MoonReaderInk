@@ -122,6 +122,8 @@ public final class EInkTheme {
     // 白字百分比，叠在真实封面上。白字必须保留——改黑会和深灰底糊在一起看不清。
     // 约定不动真实封面，这个圆圈也保持原生配色即可。
     private static volatile int GAUGE = 0x7f09029f;
+    // 主页「阅读统计」三张卡片共用 id/card1（RecyclerView 复用），原生深灰底深字
+    private static volatile int STAT_CARD = 0x7f090144;
     // 主页分区行（main_dash_item）：more2=右侧箭头、iv=齿轮、more/calendar=文字按钮，
     // 原生 background 是 @null / 透明 selector，不该有框；模块通用描边给它们套了圈。
     // id/iv 是通用名不能直接用，改用「含 more2 子项的容器」做结构识别。
@@ -166,6 +168,9 @@ public final class EInkTheme {
     // 用负数当 SparseArray key，避免和 App 自己用资源 id 当 key 的 tag 冲突。
     private static final int TAG_KEY_NO_OUTLINE = -0x4d52524b;
     private static final int TAG_KEY_LANG_SHRUNK = -0x4d52524c;
+    // 「文件夹快速访问列表」弹窗底部两个按钮：纯白底标记，防通用加框/染色逻辑覆盖。
+    // 这版 App 的 AlertDialog 按钮没有用 android.R.id.button1/3，按文本 [+]/确定 识别。
+    private static final int TAG_KEY_WHITE_BTN = -0x4d52524d;
 
     private static volatile long sLastScan = 0L;
     private static volatile String sTargetPkg = "com.flyersoft.moonreaderp";
@@ -184,6 +189,8 @@ public final class EInkTheme {
         // 这里动态 hook：反射取 BlendMode.class（API<29 取不到就跳过），命中我们自己的
         // Drawable 时吞掉调用；API 26/28 上 Drawable 没这个方法，hook 找不到会自动跳过。
         hookTintBlendMode(cl);
+        // 「按年统计」弹窗柱状图红#FF0000 在墨水屏上偏灰，压成纯黑（仅该弹窗存活期间）。
+        hookYearStatsChart(cl);
         // ---- 1. 资源取色
         XC_MethodHook colorHook = new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam p) {
@@ -623,6 +630,14 @@ public final class EInkTheme {
                     decor.post(new Runnable() {
                         @Override public void run() { scan(decor); }
                     });
+                    // 主页卡片等 RecyclerView 项是异步 inflate，首次扫描时可能还没建好，
+                    // 延迟补扫几次覆盖（scan/applyTo 都是幂等的黑白化处理）。
+                    for (int di = 1; di <= 3; di++) {
+                        final long delay = di * 600L;
+                        decor.postDelayed(new Runnable() {
+                            @Override public void run() { scan(decor); }
+                        }, delay);
+                    }
                 } catch (Throwable ignored) {}
             }
         });
@@ -645,6 +660,14 @@ public final class EInkTheme {
                     decor.post(new Runnable() {
                         @Override public void run() { scan(decor); }
                     });
+                    // 快速访问列表的四个云盘项是 ListView 异步 inflate，首帧扫描时
+                    // 还没有渲染出来；延迟补扫两次，确保底部两按钮的描边能被应用。
+                    for (int di = 1; di <= 2; di++) {
+                        final long delay = di * 250L;
+                        decor.postDelayed(new Runnable() {
+                            @Override public void run() { scan(decor); }
+                        }, delay);
+                    }
                 } catch (Throwable ignored) {}
             }
         });
@@ -722,6 +745,7 @@ public final class EInkTheme {
                 TXT_SEEK = lookup(res, "txtSeekBar01", "id", TXT_SEEK);
                 TXT_PERCENT = lookup(res, "txtTextViewPercent", "id", TXT_PERCENT);
                 GAUGE = lookup(res, "gauge", "id", GAUGE);
+                STAT_CARD = lookup(res, "card1", "id", STAT_CARD);
                 DASH_MORE2 = lookup(res, "more2", "id", DASH_MORE2);
                 MY_BOOK_AUTHOR = lookup(res, "myBookAuthor", "id", MY_BOOK_AUTHOR);
                 READ_BTN_ROW = lookup(res, "buttonsLay", "id", READ_BTN_ROW);
@@ -768,10 +792,100 @@ public final class EInkTheme {
         try {
             decor.setSystemUiVisibility(
                     decor.getSystemUiVisibility() | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+            // 「文件夹快速访问列表」弹窗底部两按钮（[+] / 确定）：去灰底，设纯白背景。
+            // 必须在 applyTo 之前打标，否则通用 bgDrawable 会先给它们套灰底。
+            if (decor instanceof ViewGroup) fixQuickAccessButtons((ViewGroup) decor);
             applyTo(decor);
         } catch (Throwable t) {
             XposedBridge.log(TAG + ": scan failed: " + t);
         }
+    }
+
+    /**
+     * 「文件夹快速访问列表」弹窗（fav_folders.xml）里四个云盘复选项的文本是硬编码的
+     * [Dropbox]/[Gdrive]/[WebDav]/[FTP]，以此识别该弹窗，避免误伤其它 AlertDialog。
+     * 命中后把底部的 positive(确定)/neutral([+]) 按钮改成纯白背景（去掉原生灰底）。
+     */
+    private static void fixQuickAccessButtons(ViewGroup root) {
+        if (!isQuickAccessDialog(root)) return;
+        // 这个 App 的 AlertDialog 按钮没有用 android.R.id.button1/3，findViewById 拿不到。
+        // 改为遍历整棵子树，按文本识别两个按钮：[+]（neutral）与「确定」（positive）。
+        markQuickButtonByText(root);
+    }
+
+    private static void markQuickButtonByText(View v) {
+        if (v instanceof android.widget.Button && v.getTag(TAG_KEY_WHITE_BTN) == null) {
+            CharSequence txt = ((android.widget.Button) v).getText();
+            if (txt != null) {
+                String s = txt.toString().trim();
+                // [+] 与 确定：只认这两个，避免误伤弹窗里其它按钮。
+                if (s.equals("[+]") || s.equals("[+] ") || s.equals("确定")) {
+                    try {
+                        Resources res = v.getResources();
+                        GradientDrawable g = new GradientDrawable();
+                        g.setShape(GradientDrawable.RECTANGLE);
+                        g.setCornerRadius(dp(res, 4));
+                        g.setColor(WHITE);
+                        v.setTag(TAG_KEY_WHITE_BTN, Boolean.TRUE);
+                        v.setBackground(g);
+                        XposedBridge.log(TAG + ": quick-access button whitened: " + s);
+                    } catch (Throwable ignored) {}
+                }
+            }
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                markQuickButtonByText(g.getChildAt(i));
+            }
+        }
+    }
+
+    /** 是否「文件夹快速访问列表」弹窗：整棵子树里含四个云盘复选项。 */
+    private static boolean isQuickAccessDialog(ViewGroup root) {
+        boolean[] found = new boolean[4]; // Dropbox / Gdrive / WebDav / FTP
+        collectQuickAccessMarks(root, found);
+        return found[0] && found[1] && found[2] && found[3];
+    }
+
+    /**
+     * 递归收集整个弹窗里的云盘复选项文本。四个 CheckBox 在 fav_folders.xml 里
+     * 各属一个独立 LinearLayout，不能要求它们是同一容器的直接子项。
+     */
+    private static void collectQuickAccessMarks(View v, boolean[] found) {
+        if (v instanceof android.widget.CheckBox) {
+            CharSequence t = ((android.widget.CheckBox) v).getText();
+            if (t != null) {
+                String s = t.toString();
+                if (s.contains("Dropbox")) found[0] = true;
+                else if (s.contains("Gdrive")) found[1] = true;
+                else if (s.contains("WebDav")) found[2] = true;
+                else if (s.contains("FTP")) found[3] = true;
+            }
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                collectQuickAccessMarks(g.getChildAt(i), found);
+            }
+        }
+    }
+
+    /**
+     * 主页「阅读统计」三张卡片（CardView，共用 id/card1）：原生深灰圆角 + 深色字，
+     * 墨水屏上偏灰看不清。改成白底黑描边圆角，文字沿用模块统一黑字。
+     * CardView 背景是它自己的 drawable（非 GradientDrawable），直接 setBackground。
+     */
+    private static void fixStatCard(View v) {
+        try {
+            float radius = 14f * v.getResources().getDisplayMetrics().density;
+            GradientDrawable g = new GradientDrawable();
+            g.setShape(GradientDrawable.RECTANGLE);
+            g.setCornerRadius(radius);
+            g.setColor(WHITE);
+            g.setStroke(2, BLACK);
+            v.setBackground(g);
+        } catch (Throwable ignored) {}
     }
 
     /** 递归处理 View 树；幂等。 */
@@ -782,6 +896,7 @@ public final class EInkTheme {
         // 封面右下角圆形进度（深灰半透明圆底 + 白字）：叠在真实封面上，
         // 保持原生配色，不参与白底黑字化，否则白字改黑会看不清（约定不动真实封面）。
         if (id == GAUGE) return;
+        if (id == STAT_CARD) { fixStatCard(v); return; }
         if (id == FAB_BOTTOM) {
             v.setBackground(new ColorDrawable(0)); // 圆改画在 fabIcon 里，避免两个 View 尺寸不一致
             return;
@@ -890,6 +1005,113 @@ public final class EInkTheme {
      * 圆底不能是纯黑（黑底黑字的图标保持原样）。
      * 圆底内与底色亮度不同的像素、以及圆底里镂空的像素都算图标本体，画成黑色。
      */
+    /**
+     * 把逐像素二值的徽标重绘成平滑清晰版：
+     * 原实现直接在 128/168 位图上用 dist 判定画描边（二值、无抗锯齿），
+     * 而控件显示尺寸约 192 屏幕像素——小图放大导致描边发糊、有像素阶梯。
+     * 这里用 3x 超采样画布 + Canvas 抗锯齿重画白色圆底与黑色描边环，
+     * 图案遮罩双线性放大；输出高分辨率位图，显示时下采样，边缘自然平顺。
+     */
+    private static Bitmap renderBadgeSmooth(int w, int h, int[] src,
+                                            float cx, float cy, float R, float ring) {
+        try {
+            int ss = 4;
+            int ow = w * ss, oh = h * ss;
+            // src 数组已含带灰度过渡的图案（见 badgeOutline / squareBadgeOutline）：
+            // 图案核心纯黑、抗锯齿边缘灰色、圆内背景白色、圆外透明、描边环纯黑。
+            // 直接放大绘制，FILTER_BITMAP_FLAG 插值让图案斜边更平滑。
+            Bitmap mb = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            mb.setPixels(src, 0, w, 0, 0, w, h);
+
+            Bitmap hi = Bitmap.createBitmap(ow, oh, Bitmap.Config.ARGB_8888);
+            Canvas cv = new Canvas(hi);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            cv.drawBitmap(mb, null, new RectF(0f, 0f, ow, oh), p);
+            // 描边环用 Canvas 抗锯齿重画一遍覆盖源二值描边，圆框更顺滑
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(Math.max(2f, ring * 0.9f) * ss);
+            p.setColor(BLACK);
+            cv.drawCircle(cx * ss, cy * ss, (R - ring / 2f) * ss, p);
+            mb.recycle();
+            return hi;
+        } catch (Throwable t) {
+            Bitmap fb = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            fb.setPixels(src, 0, w, 0, 0, w, h);
+            return fb;
+        }
+    }
+
+    /**
+     * 主页「网上书库」古腾堡 / More books：源码是方形位图（168x168、四角不透明），
+     * 由 ShapeableImageView 自己裁剪成圆形显示。badgeOutline 因四角不透明拒绝处理，
+     * 最后落到通用 setColorFilter(BLACK, SRC_IN) 把整块染成黑圆饼（图案也丢）。
+     * 这里不依赖四角透明：按「圆底平均色 + 与底色相差明显的图案」重绘成
+     * 白底 + 黑描边圆 + 黑图案，圆外透明（交给 ShapeableImageView 裁剪）。
+     */
+    private static Bitmap squareBadgeOutline(Bitmap src) {
+        try {
+            int w = src.getWidth(), h = src.getHeight();
+            if (w < 64 || h < 64 || w > 360 || h > 360) return null;
+            if (Math.abs(w - h) > Math.min(w, h) / 8) return null;
+            int[] px = new int[w * h];
+            src.getPixels(px, 0, w, 0, 0, w, h);
+            // 四角必须不透明且接近同色：确认是「纯色底 + 图标」的方形位图，
+            // 真实封面四角是有画面的、不会四角同色，借此排除误伤。
+            int c0 = px[2 * w + 2], c1 = px[2 * w + w - 3],
+                    c2 = px[(h - 3) * w + 2], c3 = px[(h - 3) * w + w - 3];
+            if (Color.alpha(c0) < 200 || Color.alpha(c1) < 200
+                    || Color.alpha(c2) < 200 || Color.alpha(c3) < 200) return null;
+            int sr = Color.red(c0) + Color.red(c1) + Color.red(c2) + Color.red(c3);
+            int sg = Color.green(c0) + Color.green(c1) + Color.green(c2) + Color.green(c3);
+            int sb = Color.blue(c0) + Color.blue(c1) + Color.blue(c2) + Color.blue(c3);
+            int ground = Color.argb(255, sr / 4, sg / 4, sb / 4);
+            int gl = lum(ground);
+            int maxDiff = Math.max(Math.max(Math.abs(Color.red(c0) - Color.red(c3)),
+                    Math.abs(Color.green(c0) - Color.green(c3))),
+                    Math.abs(Color.blue(c0) - Color.blue(c3)));
+            if (maxDiff > 40) return null;   // 四角差异过大，不是纯色底
+
+            float cx = w / 2f, cy = h / 2f;
+            float R = Math.min(w, h) / 2f - 2f;
+            float ring = Math.max(3f, R * 0.08f);
+            int[] out = new int[w * h];
+            int glyph = 0;
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int i = y * w + x;
+                    float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
+                    float dist = (float) Math.sqrt(dx * dx + dy * dy);
+                    if (dist > R) { out[i] = 0; continue; }
+                    if (dist > R - ring) { out[i] = BLACK; continue; }
+                    int c = px[i];
+                    int l = lum(c);
+                    int diff = Math.abs(l - gl);
+                    // 与底色差异明显的像素 = 图案（古腾堡白菱 / More books 白书本）
+                    // 用亮度差做灰度渐变，边缘保留中间灰，避免二值硬边毛刺。
+                    if (Color.alpha(c) > 60 && diff > 26) {
+                        // More books 书本是「浅灰底 ffd3d3d3(lum211) + 更浅灰图案 fff4f4f4(lum244)」，
+                        // diff 只有 33：旧公式 (diff-12)*255/30 只到中灰 #4d4d4d，墨水屏上发灰发虚。
+                        // 高对比要求图案核心必须是纯黑，只在贴近底色的 1~2px 边缘保留灰过渡抗锯齿：
+                        // diff>=33 直接纯黑，diff 26~33 做过渡（边缘 1~2px 抗锯齿）。
+                        int t = Math.min(255, Math.max(0, (diff - 22) * 255 / 11));
+                        int shade = 255 - t;
+                        out[i] = Color.rgb(shade, shade, shade);
+                        glyph++;
+                    } else {
+                        out[i] = WHITE;
+                    }
+                }
+            }
+            if (glyph * 50 < (int) (Math.PI * R * R)) return null;
+            Bitmap nb = renderBadgeSmooth(w, h, out, cx, cy, R, ring);
+            logOnce("sqbadge", w + "x" + h + " ground=" + Integer.toHexString(ground)
+                    + " glyph=" + (glyph * 100 / (int) (Math.PI * R * R)) + "%");
+            return nb;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     private static Bitmap badgeOutline(Bitmap src) {
         try {
             int w = src.getWidth(), h = src.getHeight();
@@ -958,8 +1180,15 @@ public final class EInkTheme {
                     // ① 圆底上的浅色图标（彩色圆底 + 白色图标）
                     // ② 圆底上的深色图标（浅色圆底 + 深色线条图标）
                     // ③ 圆底里抠空的图标（白色圆底 + 透明镂空字形，App 再整体上色）
-                    if (a < 90 || l > gl + 28 || l < gl - 28) {
-                        out[i] = BLACK;
+                    // 按与底色的亮度差做灰度渐变：差越大越黑，边缘保留中间灰，
+                    // 不再硬判二值——这是小图标（Dropbox/Gdrive）斜边毛边的根源。
+                    int diff = Math.abs(l - gl);
+                    if (a < 90 || diff > 28) {
+                        // 与 squareBadgeOutline 同步：低对比浅灰图标（More books 书本 diff≈33）
+                        // 旧公式只到中灰，墨水屏发虚。diff>=33 压纯黑，28~33 过渡保留抗锯齿。
+                        int t = Math.min(255, Math.max(0, (diff - 22) * 255 / 11));
+                        int shade = a < 90 ? 0 : 255 - t;   // 差越大越黑
+                        out[i] = Color.rgb(shade, shade, shade);
                         glyph++;
                     } else {
                         out[i] = WHITE;
@@ -968,8 +1197,7 @@ public final class EInkTheme {
             }
             // 图标本体至少要占圆底的 2%，否则说明抠不出图标（会变成空圆圈），保持原样
             if (glyph * 50 < (int) (Math.PI * R * R)) return null;
-            Bitmap nb = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            nb.setPixels(out, 0, w, 0, 0, w, h);
+            Bitmap nb = renderBadgeSmooth(w, h, out, cx, cy, R, ring);
             logOnce("badge", w + "x" + h + " ground=" + Integer.toHexString(ground)
                     + " glyph=" + (glyph * 100 / (int) (Math.PI * R * R)) + "%");
             return nb;
@@ -1200,9 +1428,38 @@ public final class EInkTheme {
             // 原来是「彩色或浅色圆底 + 白色图标」，SRC_IN 染黑后整块糊成黑圆饼。
             // 统一改画成「白底 + 黑描边 + 黑图标」，只换 ImageView 上的 drawable 对象，
             // 不改位图本身（资源位图是共享且 immutable 的）。
-            if (b != null && iv.getWidth() <= 130 && iv.getHeight() <= 130
-                    && !isCoverClass(iv)
+            boolean smallBadgeBm = b != null && b.getWidth() <= 300 && b.getHeight() <= 300;
+            // 主页书源占位圆球（ShelfImageView）：位图四角透明、圆形，<=300 覆盖 128/256。
+            // 真实封面四角不透明，badgeOutline 会拒绝，绝不误伤。
+            if (smallBadgeBm && isCoverClass(iv)
                     && (iv.getWidth() > 0 ? true : d.getIntrinsicWidth() <= 300)) {
+                Bitmap outline = badgeOutline(b);
+                if (outline != null) {
+                    iv.setColorFilter(null);
+                    iv.setImageTintList(null);
+                    iv.setImageDrawable(new BadgeOutlineDrawable(iv.getResources(), outline,
+                            d.getIntrinsicWidth(), d.getIntrinsicHeight()));
+                    return;
+                }
+            }
+            // 网上书库（古腾堡 / More books）：ShapeableImageView 方形位图、四角不透明，
+            // 上面圆形徽标分支拒绝；这里按「纯色底 + 对比图案」重绘成白底黑描边圆。
+            // 只处理明确的小尺寸方形徽标，真实封面（大图、四角有画面）被 squareBadgeOutline 排除。
+            if (smallBadgeBm && !isCoverClass(iv)
+                    && (iv.getWidth() <= 0 || iv.getWidth() <= 130)
+                    && (iv.getHeight() <= 0 || iv.getHeight() <= 130)) {
+                Bitmap square = squareBadgeOutline(b);
+                if (square != null) {
+                    iv.setColorFilter(null);
+                    iv.setImageTintList(null);
+                    iv.setImageDrawable(new BadgeOutlineDrawable(iv.getResources(), square,
+                            d.getIntrinsicWidth(), d.getIntrinsicHeight()));
+                    return;
+                }
+            }
+            // 普通小图标圆形徽标（本地文件下拉 / 抽屉圆按钮），非封面类
+            if (smallBadgeBm && !isCoverClass(iv)
+                    && iv.getWidth() <= 130 && iv.getHeight() <= 130) {
                 Bitmap outline = badgeOutline(b);
                 if (outline != null) {
                     iv.setColorFilter(null);
@@ -1231,6 +1488,9 @@ public final class EInkTheme {
      */
     private static void fixMaterialButton(View v) {
         if (!(v instanceof android.widget.Button)) return; // 含 MaterialButton / AppCompatButton
+        // 快速访问弹窗底部按钮已设纯白底：下面的 backgroundTintList(SRC_IN)
+        // 会把白底染色，必须跳过。
+        if (Boolean.TRUE.equals(v.getTag(TAG_KEY_WHITE_BTN))) return;
         try {
             // MaterialShapeDrawable 不读 colorFilter 但认 tintList，用按状态的
             // backgroundTintList 上色：选中黑底、未选中白底；绝不替换 background
@@ -1478,7 +1738,10 @@ public final class EInkTheme {
         if (cs == null) return false;
         String s = cs.toString().trim();
         if (s.startsWith("/storage/") || s.startsWith("/sdcard/")) return true;
-        if (s.startsWith("ExtSdCard")) return true;
+        // App 用 Html.fromHtml("Ext-SdCard<font color=#9e9e9e> (path)</font>") 生成这行：
+        // 整串以带连字符的 "Ext-SdCard" 开头（不是 ExtSdCard），括号里的绝对路径是
+        // 灰色 ForegroundColorSpan，必须命中后交给 blackenForegroundSpans 压成纯黑。
+        if (s.startsWith("ExtSdCard") || s.startsWith("Ext-SdCard")) return true;
         return s.contains("剩余") || s.contains("全部:") || s.contains("全部：")
                 || (s.startsWith("+") && s.contains("选项"))
                 || s.equals("(选项)") || s.equals("选项");
@@ -1919,6 +2182,8 @@ public final class EInkTheme {
         if (d == null) return null;
         // 多选顶栏背景：无论 App 设成什么深色，都压成纯白底（无描边）。
         // 否则主题把白图标染黑后会黑底黑字看不见。
+        // 「文件夹快速访问列表」底部按钮：已设纯白底，原样透传，别被通用加框/去灰底覆盖。
+        if (v != null && Boolean.TRUE.equals(v.getTag(TAG_KEY_WHITE_BTN))) return d;
         if (v != null && v.getId() == TOPBAR) return new ColorDrawable(WHITE);
         // 文件列表「行」：原生 background 就是浅灰圆角框，长按选中时 App 换成
         // 高亮色（灰底/深色描边）。这个背景必须原样透传——通用逻辑给它描黑边就成
@@ -2047,6 +2312,57 @@ public final class EInkTheme {
         try {
             XposedHelpers.findAndHookMethod(cls, cl, method, args);
         } catch (Throwable ignored) {}
+    }
+
+    /**
+     * 「按年统计」弹窗（10.9 = w2/R4）里的 MPAndroidChart 柱状图/折线/图例用 #FF0000，
+     * 纯红在灰度墨水屏上渲染成中灰、偏淡。仅在 R4 存活期间把红色 Paint 压成纯黑，
+     * 避免影响阅读页搜索高亮等合法红色。类名探测：找不到就跳过，不影响其它功能。
+     */
+    private static volatile int sYearStatsDepth = 0;
+    private static void hookYearStatsChart(ClassLoader cl) {
+        final String[] dlgCls = {"w2.R4"};
+        String found = null;
+        for (String c : dlgCls) {
+            try { Class.forName(c, false, cl); found = c; break; } catch (Throwable ignored) {}
+        }
+        if (found == null) return;
+        final String cls = found;
+        hook(cl, cls, "onCreate", android.os.Bundle.class, new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                sYearStatsDepth++;
+            }
+        });
+        hook(cl, cls, "dismiss", new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (sYearStatsDepth > 0) sYearStatsDepth--;
+            }
+        });
+        // Paint.setColor：图表柱子 / 折线 / 图例方块都走这里。
+        hook(cl, "android.graphics.Paint", "setColor", int.class, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (sYearStatsDepth <= 0) return;
+                int c = (Integer) p.args[0];
+                if (isChartRed(c)) p.args[0] = BLACK;
+            }
+        });
+        // Color.parseColor("#FF0000")：DataSet 颜色可能走这里解析。
+        hook(cl, "android.graphics.Color", "parseColor", String.class, new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (sYearStatsDepth <= 0) return;
+                try {
+                    Object r = p.getResult();
+                    if (r instanceof Integer && isChartRed((Integer) r)) p.setResult(BLACK);
+                } catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    /** 图表红：高 R、低 G/B（含 #FF0000 及相近的亮红），不含橙色/粉色。 */
+    private static boolean isChartRed(int c) {
+        if (Color.alpha(c) < 200) return false;
+        int r = Color.red(c), g = Color.green(c), b = Color.blue(c);
+        return r >= 200 && g <= 90 && b <= 90;
     }
 
     /**
