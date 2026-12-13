@@ -118,6 +118,16 @@ public final class EInkTheme {
     private static volatile int NEXT_B2 = 0x7f0903d3;
     private static volatile int TXT_SEEK = 0x7f09069a;
     private static volatile int TXT_PERCENT = 0x7f09069f;
+    // 书架封面右下角的圆形进度（ProgressGaugeTV，id/gauge）：原生画深灰半透明圆底 +
+    // 白字百分比，叠在真实封面上。白字必须保留——改黑会和深灰底糊在一起看不清。
+    // 约定不动真实封面，这个圆圈也保持原生配色即可。
+    private static volatile int GAUGE = 0x7f09029f;
+    // 主页分区行（main_dash_item）：more2=右侧箭头、iv=齿轮、more/calendar=文字按钮，
+    // 原生 background 是 @null / 透明 selector，不该有框；模块通用描边给它们套了圈。
+    // id/iv 是通用名不能直接用，改用「含 more2 子项的容器」做结构识别。
+    private static volatile int DASH_MORE2 = 0x7f0903a0;
+    // 最近阅读列表（大图模式）作者/文件类型标签：原生 ?selectableItemBackground 无框
+    private static volatile int MY_BOOK_AUTHOR = 0x7f0903c1;
     // 10.9 阅读页顶/底工具栏按钮与抽屉上部菜单。
     // 这些按钮 background 是系统 selector，bgDrawable 会给它套一圈黑框；
     // 10.8 没命中这些 id 所以无框，10.9 id 重排后被扫到才冒出「多余方框」。
@@ -307,6 +317,9 @@ public final class EInkTheme {
                 try {
                     if (p.thisObject instanceof TextView) {
                         TextView t = (TextView) p.thisObject;
+                        // 封面右下角圆形进度的白字必须保留：深灰圆底 + 白字是原生
+                        // 清晰样式，改黑会糊在圆底上看不清（且约定不动真实封面）。
+                        if (t.getId() == GAUGE) return;
                         if (isForceBlackLabel(t.getId())
                                 || isForcedBlackText(t.getText())) {
                             p.args[0] = BLACK;
@@ -328,6 +341,7 @@ public final class EInkTheme {
                 try {
                     if (p.thisObject instanceof TextView) {
                         TextView t = (TextView) p.thisObject;
+                        if (t.getId() == GAUGE) return; // 封面圆形进度：保留原生白字
                         if (isForceBlackLabel(t.getId())
                                 || isForcedBlackText(t.getText())) {
                             p.args[0] = ColorStateList.valueOf(BLACK);
@@ -707,6 +721,9 @@ public final class EInkTheme {
                 NEXT_B2 = lookup(res, "nextB2", "id", NEXT_B2);
                 TXT_SEEK = lookup(res, "txtSeekBar01", "id", TXT_SEEK);
                 TXT_PERCENT = lookup(res, "txtTextViewPercent", "id", TXT_PERCENT);
+                GAUGE = lookup(res, "gauge", "id", GAUGE);
+                DASH_MORE2 = lookup(res, "more2", "id", DASH_MORE2);
+                MY_BOOK_AUTHOR = lookup(res, "myBookAuthor", "id", MY_BOOK_AUTHOR);
                 READ_BTN_ROW = lookup(res, "buttonsLay", "id", READ_BTN_ROW);
                 DRAWER_BTN_LAY = lookup(res, "buttonLay", "id", DRAWER_BTN_LAY);
                 DRAWER_BTN0 = lookup(res, "button0", "id", DRAWER_BTN0);
@@ -762,6 +779,9 @@ public final class EInkTheme {
         if (v == null) return;
         resolveIds(v.getResources());
         final int id = v.getId();
+        // 封面右下角圆形进度（深灰半透明圆底 + 白字）：叠在真实封面上，
+        // 保持原生配色，不参与白底黑字化，否则白字改黑会看不清（约定不动真实封面）。
+        if (id == GAUGE) return;
         if (id == FAB_BOTTOM) {
             v.setBackground(new ColorDrawable(0)); // 圆改画在 fabIcon 里，避免两个 View 尺寸不一致
             return;
@@ -792,6 +812,12 @@ public final class EInkTheme {
             if (isToolNoOutline(id) || isDrawerMenuButton(id)) {
                 markNoOutline(v);
             }
+            // 主页分区行：箭头 / 齿轮 / 文字按钮原生无框，整棵子树去框。
+            if (v instanceof ViewGroup && isDashItemRoot((ViewGroup) v)) {
+                markNoOutlineTree((ViewGroup) v);
+            }
+            // 最近阅读列表（大图模式）作者 / 文件类型标签：原生是透明 selector，不该有框。
+            if (id == MY_BOOK_AUTHOR) markNoOutline(v);
             if (v instanceof ViewGroup && (id == READ_BTN_ROW || id == DRAWER_BTN_LAY)) {
                 stripToolOutlines((ViewGroup) v);
             }
@@ -1506,6 +1532,30 @@ public final class EInkTheme {
         return hasPrior && hasNext;
     }
 
+    /**
+     * 主页分区行（最近阅读 / 我的珍藏 / 我的文件 / 网上书库）的根节点：
+     * main_dash_item.xml 是 ConstraintLayout，含 id/more2（右侧箭头）子项。
+     * 这些行的箭头 / 齿轮 / 文字按钮原生无框，模块通用描边给它们套了圈。
+     * id/iv、id/more、id/calendar 都是通用名，不能按 id 判断，改用结构特征。
+     */
+    private static boolean isDashItemRoot(ViewGroup g) {
+        for (int i = 0; i < g.getChildCount(); i++) {
+            if (g.getChildAt(i).getId() == DASH_MORE2) return true;
+        }
+        return false;
+    }
+
+    /** 沿父链向上找：v 是否位于主页分区行内（应对 setBackground 早于扫描）。 */
+    private static boolean isInsideDashItem(View v) {
+        View p = v;
+        for (int depth = 0; depth < 6 && p != null; depth++) {
+            if (p instanceof ViewGroup && isDashItemRoot((ViewGroup) p)) return true;
+            android.view.ViewParent parent = p.getParent();
+            p = (parent instanceof View) ? (View) parent : null;
+        }
+        return false;
+    }
+
     /** 10.9 本地文件页 / 多选栏的「无框容器」：命中后整棵子树都不该有描边。 */
     private static boolean isFileNoOutlineContainer(int id) {
         for (int i = 0; i < FILE_NO_OUTLINE_CONTAINERS.length; i++) {
@@ -1907,6 +1957,11 @@ public final class EInkTheme {
         if (v != null && isInsideFileNoOutline(v)) {
             return clearStroke(d);
         }
+        // 主页分区行（箭头 / 齿轮 / 文字按钮）与最近阅读作者 / 文件类型标签：
+        // 原生是 @null / 透明 selector，无框；按结构 / id 即时清描边。
+        if (v != null && (isInsideDashItem(v) || v.getId() == MY_BOOK_AUTHOR)) {
+            return clearStroke(d);
+        }
         // 底部六按钮 / 抽屉菜单项自身无 id，改看父容器：属于这些专用容器的子项一律清框，
         // 不依赖扫描时序（LSPatch 下 ViewStub inflate 可能晚于 scan）。
         if (v != null && v.getParent() instanceof View) {
@@ -1937,7 +1992,17 @@ public final class EInkTheme {
                     int[] colors = g.getColors();
                     boolean on = colors != null && colors.length > 0 && isChromatic(colors[0]);
                     if (on) g.setColor(BLACK);
-                    else { g.setColor(WHITE); g.setStroke(2, BLACK); }
+                    else {
+                        int c0 = (colors != null && colors.length > 0) ? colors[0] : 0;
+                        // 透明 selector（?selectableItemBackground / Borderless 的 ripple）
+                        // 原生无边框：主页分区箭头 / 齿轮、最近阅读作者 / 文件类型标签
+                        // 全靠它。给它描边会冒出一堆多余方框，因此保持透明、只清旧 stroke。
+                        if (Color.alpha(c0) < 8 || lum(c0) <= 2) {
+                            g.setStroke(0, Color.TRANSPARENT);
+                        } else {
+                            g.setColor(WHITE); g.setStroke(2, BLACK);
+                        }
+                    }
                 } catch (Throwable ignored) {}
             }
             return d;
