@@ -47,6 +47,7 @@ public class Hook implements IXposedHookLoadPackage {
     private static final String PROP_MASTER = "persist.moonreader.ink.master";
     private static final String PROP_LINK_HOOK = "persist.moonreader.ink.link_hook";
     private static final String PROP_INK_THEME = "persist.moonreader.ink.theme";
+    private static final String PROP_TITLE_BLACK = "persist.moonreader.ink.title_black";
     private static final int FALLBACK = 0xFF000000;
 
     @Override
@@ -79,9 +80,12 @@ public class Hook implements IXposedHookLoadPackage {
             return;
         }
 
+        // 标题强制黑色：独立开关，跟随主题一起装（在 install 内部按标志决定是否 hook）。
+        boolean titleBlack = featureEnabled(PROP_TITLE_BLACK,
+                SettingsUi.KEY_TITLE_BLACK, pkg);
         if (featureEnabled(PROP_INK_THEME, KEY_INK_THEME, pkg)) {
             try {
-                EInkTheme.install(lpparam.classLoader, pkg);
+                EInkTheme.install(lpparam.classLoader, pkg, titleBlack);
             } catch (Throwable t) {
                 XposedBridge.log(TAG + ": theme failed: " + t);
             }

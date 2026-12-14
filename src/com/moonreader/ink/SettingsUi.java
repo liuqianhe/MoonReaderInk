@@ -42,14 +42,16 @@ public final class SettingsUi {
     public static final String KEY_INK_THEME = "ink_theme";
     /** 全局功能：屏蔽系统字体（不受目标包名 / 墨水屏主题限制）。 */
     public static final String KEY_BLOCK_FONT = "block_font";
+    /** 阅读页章节标题强制纯黑（书籍内置 CSS 彩色标题在墨水屏上偏灰）。 */
+    public static final String KEY_TITLE_BLACK = "title_black";
     /** 内嵌面板写过开关的标记，用于区分「没设置过」与「设成了默认值」。 */
     public static final String KEY_INIT = "__initialized";
 
     public static final String MODULE_NAME = "静读天下墨水屏模式";
     public static final String MODULE_PACKAGE = "com.moonreader.ink";
     /** 兜底版本号，需与 AndroidManifest.xml 同步；模块 APK 已安装时优先读 PackageInfo。 */
-    public static final String FALLBACK_VERSION = "2.3";
-    public static final int FALLBACK_VERSION_CODE = 13;
+    public static final String FALLBACK_VERSION = "2.4";
+    public static final int FALLBACK_VERSION_CODE = 14;
     /** 关于页可点击跳转的项目主页（公开仓库）。 */
     public static final String REPO_URL = "https://github.com/liuqianhe/MoonReaderInk";
 
@@ -104,13 +106,14 @@ public final class SettingsUi {
         addSwitch(ctx, body, prefs, KEY_LINK_HOOK, "链接 Hook（注释弹窗链接改色 / 去下划线）");
         addSwitch(ctx, body, prefs, KEY_INK_THEME, "墨水屏主题（白底黑字，去掉蓝色 UI）");
         addSwitch(ctx, body, prefs, KEY_BLOCK_FONT, "屏蔽系统字体（全局：字体列表只留自建字体）");
+        addSwitch(ctx, body, prefs, KEY_TITLE_BLACK, "标题强制黑色（阅读页章节标题的彩色改纯黑）");
 
         TextView hint = new TextView(ctx);
         hint.setText("改动在重启「静读天下」后生效。\n"
                 + "无 Root 设备（LSPatch 等）可直接使用本页开关；\n"
                 + "有 Root 时也能用系统属性强制覆盖：\n"
                 + "adb shell setprop persist.moonreader.ink.master 0\n"
-                + "属性：master / link_hook / theme / block_font，0 关 1 开");
+                + "属性：master / link_hook / theme / block_font / title_black，0 关 1 开");
         hint.setTextColor(BLACK);
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(

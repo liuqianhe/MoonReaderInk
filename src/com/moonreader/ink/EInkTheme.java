@@ -113,6 +113,24 @@ public final class EInkTheme {
     // match_parent 宽的 holo 大框，比其它按钮明显大一截，扫描时单独收窄。
     private static volatile int LANGUAGE_LAY = 0x7f090328;
     private static volatile int PM_LANGUAGE = 0x7f09046b;
+    // 可视选项「透明度」「字体粗细」：原生是 160dp 宽的大按钮，被通用逻辑套大框；
+    // 参照片 languageLay 做法缩成贴合文字的小胶囊（白底细黑边），不是完全去框。
+    private static volatile int VIS_TRANSPARENCY = 0x7f090676; // id/transparency
+    private static volatile int VIS_FONT_WEIGHT = 0x7f09071a;  // id/weightTv
+    // 阅读设置页里原生 ?selectableItemBackground(Borderless) 的按钮/跳转项：
+    // PrefMiscFillButton 系列、重置小按钮、「显示小型阅读状态栏」提示、硬件键码 +
+    // 这些不该有框，被通用逻辑套了药丸框。id 取自 10.9 public.xml。
+    private static final int[] PREF_NO_OUTLINE_IDS = {
+            // 注：transparency / weightTv 不走去框，改走 shrinkVisualPill 缩成小胶囊。
+            0x7f090389, 0x7f090388, 0x7f09038a, 0x7f0903e0, // misc_statusbar_tip / misc_fling_tip / misc_vscroll_tip / nineGrid
+            0x7f090325, 0x7f090326, // keycodeB / keycodeB2(+)
+            0x7f0900a2, 0x7f090247, 0x7f0903c8, 0x7f090344, // autoScrollB/fb2Tv/nameReplace/linkTv
+            0x7f0903ea, 0x7f0901d2, 0x7f0901eb, 0x7f0900e2, 0x7f0902e2, // noteTv/debugTv/dictTv/bottomBarTv/imageTv
+            0x7f0902a3, 0x7f090419, // gdriveTip / pageTip(显示页码而非阅读百分比)
+            0x7f0904e4, 0x7f0904eb, // pvLoadFromTheme / pvSaveToTheme
+            0x7f090438, 0x7f09049e, // pcReset / pmSpeakMore
+            0x7f0904e6, 0x7f0904e7, 0x7f0904e8, 0x7f0904e9, 0x7f0904ea  // pvReset*
+    };
     // 阅读工具栏：上一章 / 进度条 / 百分比 / 下一章
     private static volatile int PRIOR_B2 = 0x7f0904b7;
     private static volatile int NEXT_B2 = 0x7f0903d3;
@@ -156,6 +174,9 @@ public final class EInkTheme {
     };
     // 文件列表日期 / 大小 / 类型（同一行 TextView，默认 #9e9e9e）
     private static volatile int FILE_DATE_TV = 0x7f090249;
+    // 阅读页「目录」弹窗底部工具条：原生白底黑描边圆角大框，包住左侧筛选、
+    // 章节名、搜索、右侧设置四个图标，和上面的目录行重叠。整体去掉背景。
+    private static volatile int CATALOG_BOTTOM_TOOLBAR = 0x7f0900e6; // id/bottomToolbar
     // 颜色选择器：预制色块与预览，必须保留原色（FFFFFF 不能被改成黑色）
     private static final int[] COLOR_SWATCH_IDS = {
             0x7f09012d, 0x7f090131, 0x7f090133,
@@ -168,6 +189,8 @@ public final class EInkTheme {
     // 用负数当 SparseArray key，避免和 App 自己用资源 id 当 key 的 tag 冲突。
     private static final int TAG_KEY_NO_OUTLINE = -0x4d52524b;
     private static final int TAG_KEY_LANG_SHRUNK = -0x4d52524c;
+    private static final int TAG_KEY_VIS_PILL = -0x4d52524e;
+    private static final int TAG_KEY_CAT_TOOLBAR = -0x4d52524f;
     // 「文件夹快速访问列表」弹窗底部两个按钮：纯白底标记，防通用加框/染色逻辑覆盖。
     // 这版 App 的 AlertDialog 按钮没有用 android.R.id.button1/3，按文本 [+]/确定 识别。
     private static final int TAG_KEY_WHITE_BTN = -0x4d52524d;
@@ -180,6 +203,10 @@ public final class EInkTheme {
     private EInkTheme() {}
 
     static void install(ClassLoader cl, String targetPkg) {
+        install(cl, targetPkg, false);
+    }
+
+    static void install(ClassLoader cl, String targetPkg, boolean titleBlack) {
         // 模块代码按进程加载：每个目标 App 进程各有自己的一份静态字段。
         sTargetPkg = targetPkg;
         sIdsResolved = false;
@@ -191,6 +218,8 @@ public final class EInkTheme {
         hookTintBlendMode(cl);
         // 「按年统计」弹窗柱状图红#FF0000 在墨水屏上偏灰，压成纯黑（仅该弹窗存活期间）。
         hookYearStatsChart(cl);
+        // 阅读页章节标题强制纯黑（独立开关）：书籍内置 CSS 彩色标题在墨水屏上偏灰。
+        if (titleBlack) hookChapterTitle(cl);
         // ---- 1. 资源取色
         XC_MethodHook colorHook = new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam p) {
@@ -734,6 +763,10 @@ public final class EInkTheme {
                 DRAWER_BOTTOM = lookup(res, "drawerBottom", "id", DRAWER_BOTTOM);
                 LANGUAGE_LAY = lookup(res, "languageLay", "id", LANGUAGE_LAY);
                 PM_LANGUAGE = lookup(res, "pmLanguage", "id", PM_LANGUAGE);
+                VIS_TRANSPARENCY = lookup(res, "transparency", "id", VIS_TRANSPARENCY);
+                VIS_FONT_WEIGHT = lookup(res, "weightTv", "id", VIS_FONT_WEIGHT);
+                CATALOG_BOTTOM_TOOLBAR = lookup(res, "bottomToolbar", "id",
+                        CATALOG_BOTTOM_TOOLBAR);
                 DRAWER_OPT_TV = lookup(res, "optionsTv", "id", DRAWER_OPT_TV);
                 DRAWER_ABOUT_TV = lookup(res, "aboutTv", "id", DRAWER_ABOUT_TV);
                 DRAWER_DAY_TV = lookup(res, "dayTv", "id", DRAWER_DAY_TV);
@@ -908,6 +941,8 @@ public final class EInkTheme {
         if (id == TXT_PERCENT && v instanceof TextView) {
             ((TextView) v).setTextColor(BLACK);
         }
+        // 「目录」弹窗底部工具条的大圆角方框：整条去背景（子图标继续正常黑白化）。
+        if (id == CATALOG_BOTTOM_TOOLBAR) stripCatalogToolbar(v);
         if (isNumberPickerClass(v)) fixNumberPicker(v);
         // 可视选项里的卡片容器（包含 NumberPicker / 颜色预览）强制纯白底 + 黑边。
         if (v instanceof ViewGroup && containsNumberPicker((ViewGroup) v)) {
@@ -927,6 +962,11 @@ public final class EInkTheme {
             if (isToolNoOutline(id) || isDrawerMenuButton(id)) {
                 markNoOutline(v);
             }
+            // 阅读设置页（控制 / 其它 / 可视选项）的齿轮按钮与提示项：
+            // 原生 ?selectableItemBackground 无框，通用加框给它们套了药丸框，去掉。
+            if (isPrefNoOutline(v)) markNoOutline(v);
+            // 可视选项「透明度」「字体粗细」：缩成贴合文字的小胶囊（不是去框）。
+            if (id == VIS_TRANSPARENCY || id == VIS_FONT_WEIGHT) shrinkVisualPill(v);
             // 主页分区行：箭头 / 齿轮 / 文字按钮原生无框，整棵子树去框。
             if (v instanceof ViewGroup && isDashItemRoot((ViewGroup) v)) {
                 markNoOutlineTree((ViewGroup) v);
@@ -1298,24 +1338,29 @@ public final class EInkTheme {
         return false;
     }
 
-    /** 可视选项的 NumberPicker：蓝色分隔线与数字文字改纯黑。 */
+    /** 可视选项的 NumberPicker：蓝色（青色）分隔线与数字文字改纯黑。 */
     private static void fixNumberPicker(View v) {
         try {
             Class<?> c = v.getClass();
             while (c != null) {
                 for (java.lang.reflect.Field f : c.getDeclaredFields()) {
                     String name = f.getName().toLowerCase();
-                    if (name.contains("divider")
-                            && Drawable.class.isAssignableFrom(f.getType())) {
-                        f.setAccessible(true);
-                        Drawable d = (Drawable) f.get(v);
-                        if (d != null) {
-                            ColorDrawable black = new ColorDrawable(BLACK);
-                            black.setBounds(d.getBounds());
-                            f.set(v, black);
+                    if (Drawable.class.isAssignableFrom(f.getType())) {
+                        // 10.9 把分隔线混淆成单字母字段；实测青色线来自 W（D 是选中分隔条）。
+                        // 只染/替换 D 与 W 两个 Drawable，不动其它字段（避免误伤数字背景）。
+                        if (name.contains("divider") || f.getName().equals("D")
+                                || f.getName().equals("W")) {
+                            f.setAccessible(true);
+                            Drawable d = (Drawable) f.get(v);
+                            if (d != null && "W".equals(f.getName())) {
+                                // 10.9 实测 W 是 ColorDrawable（bounds 高 4px）＝青色分隔线；
+                                // D 是 StateListDrawable（未用）。直接替换成纯黑并保留 bounds。
+                                ColorDrawable black = new ColorDrawable(BLACK);
+                                black.setBounds(d.getBounds());
+                                f.set(v, black);
+                            }
                         }
-                    } else if (name.contains("paint")
-                            && android.graphics.Paint.class.isAssignableFrom(f.getType())) {
+                    } else if (android.graphics.Paint.class.isAssignableFrom(f.getType())) {
                         f.setAccessible(true);
                         android.graphics.Paint p = (android.graphics.Paint) f.get(v);
                         if (p != null) p.setColor(BLACK);
@@ -1850,6 +1895,26 @@ public final class EInkTheme {
     }
 
     /**
+     * 阅读设置页（控制 / 其它 / 可视选项）里原生无框、不该被通用逻辑套药丸框的控件：
+     *  ① 齿轮设置按钮：ImageButton + style SwitchImageButton（android:tag="force"，
+     *     background = ?selectableItemBackgroundBorderless），共 30+ 处分布四个 pref_* 布局；
+     *  ② 可视选项里的「透明度」/「字体粗细」两个 TextView（?selectableItemBackground）。
+     * 用 tag + id 双重识别，不依赖脆弱的固定 id 列表；只清 stroke、保留白底与图标。
+     */
+    private static boolean isPrefNoOutline(View v) {
+        if (v == null) return false;
+        int id = v.getId();
+        for (int i = 0; i < PREF_NO_OUTLINE_IDS.length; i++) {
+            if (id == PREF_NO_OUTLINE_IDS[i]) return true;
+        }
+        // 齿轮：ImageButton 且资源 style 打的 tag="force"（模块用 setTag(int,...) 存自己的
+        // 标记，不占这个字符串 tag，读它安全）。
+        if (v instanceof android.widget.ImageButton
+                && "force".equals(v.getTag())) return true;
+        return false;
+    }
+
+    /**
      * 去掉工具栏整行 / 抽屉上部菜单里每个按钮自身的多余黑框。
      * 10.9 的这些按钮用系统 selector 做 background，被 bgDrawable 统一描了边，
      * 而原生 10.8 与关闭主题时都没有框；这里只清它们的 stroke，白底填充和
@@ -1870,7 +1935,27 @@ public final class EInkTheme {
         if (v.getId() == FILE_ROW_LAYOUT) return;
         v.setTag(TAG_KEY_NO_OUTLINE, Boolean.TRUE);
         Drawable bg = v.getBackground();
-        if (bg != null) v.setBackground(clearStroke(bg));
+        if (bg != null) {
+            // 阅读设置页的提示文字（tag=ignore + TextView）：原生 ?selectableItemBackground
+            // 被通用逻辑描边后，只清 stroke 会在左侧留弧线残影；直接全透明最干净。
+            if (isPrefNoOutline(v) && "ignore".equals(v.getTag())) {
+                v.setBackground(new ColorDrawable(Color.TRANSPARENT));
+            } else {
+                v.setBackground(clearStroke(bg));
+            }
+        }
+    }
+
+    /**
+     * 「目录」弹窗底部工具条（id/bottomToolbar）原生被主题套了一个白色黑描边
+     * 圆角大框，包住筛选 / 章节名 / 搜索 / 设置四个图标，还压住上面最后一行目录。
+     * 原生无框，这里把整条背景设为全透明；打标后 bgDrawable 透传，防止 App
+     * 后续 setBackground 又被通用逻辑描边。
+     */
+    private static void stripCatalogToolbar(View v) {
+        if (v == null || Boolean.TRUE.equals(v.getTag(TAG_KEY_CAT_TOOLBAR))) return;
+        v.setTag(TAG_KEY_CAT_TOOLBAR, Boolean.TRUE);
+        v.setBackground(new ColorDrawable(Color.TRANSPARENT));
     }
 
     /** 递归给整棵子树打无框标记（本地文件页容器用；避免逐个控件漏掉）。 */
@@ -1979,6 +2064,40 @@ public final class EInkTheme {
             g.setStroke(2, BLACK);
             v.setBackground(g);
             v.setTag(TAG_KEY_LANG_SHRUNK, Boolean.TRUE);
+        } catch (Throwable ignored) {}
+    }
+
+    /**
+     * 可视选项「透明度」「字体粗细」：原生 160dp 宽大按钮 + 通用大框，遮住下方内容。
+     * 按 img/pmLanguage 同款做法缩成贴合文字的小胶囊（约 60dp×24dp 白底细黑边），
+     * 不是完全去框——保留可点按的视觉提示，也不再遮挡下面一行。
+     * 底部留 8dp 间距，避免胶囊下沿被卡片底边横线截断。
+     */
+    private static void shrinkVisualPill(View v) {
+        try {
+            if (Boolean.TRUE.equals(v.getTag(TAG_KEY_VIS_PILL))) return;
+            ViewGroup.LayoutParams lp = v.getLayoutParams();
+            if (lp == null) return;
+            Resources res = v.getResources();
+            lp.width = dp(res, 60);
+            lp.height = dp(res, 24);
+            if (lp instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams llp = (LinearLayout.LayoutParams) lp;
+                llp.weight = 0f;
+            }
+            if (lp instanceof ViewGroup.MarginLayoutParams) {
+                ((ViewGroup.MarginLayoutParams) lp).bottomMargin = dp(res, 8);
+            }
+            v.setLayoutParams(lp);
+            v.setMinimumWidth(0);
+            v.setPadding(dp(res, 3), 0, dp(res, 3), 0);
+            GradientDrawable g = new GradientDrawable();
+            g.setShape(GradientDrawable.RECTANGLE);
+            g.setCornerRadius(dp(res, 8));
+            g.setColor(WHITE);
+            g.setStroke(2, BLACK);
+            v.setBackground(g);
+            v.setTag(TAG_KEY_VIS_PILL, Boolean.TRUE);
         } catch (Throwable ignored) {}
     }
 
@@ -2180,10 +2299,17 @@ public final class EInkTheme {
 
     private static Drawable bgDrawable(Drawable d, View v) {
         if (d == null) return null;
+        // 「目录」弹窗底部工具条：App 后续 setBackground 时也保持全透明，不被通用加框。
+        if (v != null && (v.getId() == CATALOG_BOTTOM_TOOLBAR
+                || Boolean.TRUE.equals(v.getTag(TAG_KEY_CAT_TOOLBAR)))) {
+            return new ColorDrawable(Color.TRANSPARENT);
+        }
         // 多选顶栏背景：无论 App 设成什么深色，都压成纯白底（无描边）。
         // 否则主题把白图标染黑后会黑底黑字看不见。
         // 「文件夹快速访问列表」底部按钮：已设纯白底，原样透传，别被通用加框/去灰底覆盖。
         if (v != null && Boolean.TRUE.equals(v.getTag(TAG_KEY_WHITE_BTN))) return d;
+        // 可视选项「透明度」「字体粗细」：已缩成小胶囊，透传防通用加框覆盖。
+        if (v != null && Boolean.TRUE.equals(v.getTag(TAG_KEY_VIS_PILL))) return d;
         if (v != null && v.getId() == TOPBAR) return new ColorDrawable(WHITE);
         // 文件列表「行」：原生 background 就是浅灰圆角框，长按选中时 App 换成
         // 高亮色（灰底/深色描边）。这个背景必须原样透传——通用逻辑给它描黑边就成
@@ -2208,6 +2334,16 @@ public final class EInkTheme {
         // 的 selector 被二次 clearStroke 会把选中态染成黑色实心胶囊。抽屉去框只靠
         // applyTo 里对 button0~button4 打 tag 那一次即可（debug 版已验证正常）。
         if (v != null && isToolNoOutline(v.getId())) {
+            return clearStroke(d);
+        }
+        // 阅读设置页齿轮 / 透明度 / 字体粗细：setBackground 可能早于 applyTo 打 tag，
+        // 这里按 id + tag 即时清框（和阅读工具栏同一套兜底）。
+        // 注意：提示文字（ShelfTipTitle）的原生背景是 ?selectableItemBackground，
+        // clearStroke 只清 stroke、保留圆角填充，会在文字左侧留一截弧线残影；
+        // 这类提示按钮直接换成全透明，让文字完整显示。
+        if (isPrefNoOutline(v)) {
+            if (v instanceof android.widget.TextView && v.getTag() != null
+                    && "ignore".equals(v.getTag())) return new ColorDrawable(Color.TRANSPARENT);
             return clearStroke(d);
         }
         // 本地文件行右侧三点按钮（overflow1）：列表项 inflate 时 setBackground 早于
@@ -2363,6 +2499,56 @@ public final class EInkTheme {
         if (Color.alpha(c) < 200) return false;
         int r = Color.red(c), g = Color.green(c), b = Color.blue(c);
         return r >= 200 && g <= 90 && b <= 90;
+    }
+
+    /**
+     * 阅读页章节标题强制纯黑（独立开关 title_black）。
+     * 静读天下 10.9 正文由 com.flyersoft.staticlayout.MRTextView 自绘，章节标题的
+     * 颜色来自书籍内置 CSS（如蓝色 #4xx），不走 TextView.setTextColor，模块通用文本
+     * 黑白化够不到。这里在 MRTextView.onDraw 期间拦截：
+     *  ① before：把该 View 的 TextPaint（公开字段 N）当前色压黑；
+     *  ② Paint.setColor 在 onDraw 期间把彩色压黑（覆盖布局按 Span 逐段设色的路径）。
+     * 正文原本就是黑字，压黑无副作用；仅彩色的标题/链接文字被改黑，符合墨水屏目标。
+     * 用深度计数而非 boolean，避免嵌套 onDraw 提前清零；找到类才装 hook。
+     */
+    private static volatile int sTitleDrawDepth = 0;
+    private static void hookChapterTitle(ClassLoader cl) {
+        String mrt = null;
+        try {
+            Class<?> c = Class.forName("com.flyersoft.staticlayout.MRTextView", false, cl);
+            if (c != null) mrt = c.getName();
+        } catch (Throwable ignored) {}
+        if (mrt == null) {
+            XposedBridge.log(TAG + ": title-black 跳过：MRTextView 不存在");
+            return;
+        }
+        final String cls = mrt;
+        XC_MethodHook drawHook = new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                sTitleDrawDepth++;
+                try {
+                    Object v = p.thisObject;
+                    java.lang.reflect.Field f = v.getClass().getField("N");
+                    Object tp = f.get(v);
+                    if (tp instanceof android.graphics.Paint) {
+                        ((android.graphics.Paint) tp).setColor(BLACK);
+                    }
+                } catch (Throwable ignored) {}
+            }
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                if (sTitleDrawDepth > 0) sTitleDrawDepth--;
+            }
+        };
+        hook(cl, cls, "onDraw", android.graphics.Canvas.class, drawHook);
+        hook(cl, "android.graphics.Paint", "setColor", int.class, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (sTitleDrawDepth <= 0) return;
+                int c = (Integer) p.args[0];
+                // 只压彩色（含纯白：防止白字在白底看不见）；黑/灰保持。
+                if (isChromatic(c) || lum(c) > 200) p.args[0] = BLACK;
+            }
+        });
+        XposedBridge.log(TAG + ": title-black hook installed (" + cls + ")");
     }
 
     /**
