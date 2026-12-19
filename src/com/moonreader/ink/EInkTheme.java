@@ -177,6 +177,31 @@ public final class EInkTheme {
     // 阅读页「目录」弹窗底部工具条：原生白底黑描边圆角大框，包住左侧筛选、
     // 章节名、搜索、右侧设置四个图标，和上面的目录行重叠。整体去掉背景。
     private static volatile int CATALOG_BOTTOM_TOOLBAR = 0x7f0900e6; // id/bottomToolbar
+    // 阅读页长按文字弹出的标注条（HighlightLay）：App 自绘深灰底 + 白字/白图标，
+    // 主题把文字/图标压黑后成了黑底黑字。按用户要求改成白底黑描边，文字纯黑；
+    // 色块继续走 isColorSwatch 豁免，两个 DotImageView 选择柄保持原生纯黑。
+    private static volatile int HIGHLIGHT_BAR = 0x7f090017;   // id/HighlightBar
+    private static volatile int HIGHLIGHT_BAR2 = 0x7f090018;  // id/HighlightBar2
+    private static volatile int HIGHLIGHT_HB0 = 0x7f0902b4;   // id/hb0
+    private static volatile int HIGHLIGHT_HB1 = 0x7f0902b5;   // id/hb1
+    private static volatile int HIGHLIGHT_HB2 = 0x7f0902b6;   // id/hb2
+    private static volatile int HIGHLIGHT_HB3 = 0x7f0902b7;   // id/hb3
+    private static volatile int HIGHLIGHT_SHARE = 0x7f0905a2; // id/shareTv
+    // 阅读页选中文字范围的两个角标：原生 src 是 text_select_handle_middle 蓝色水滴，
+    // 主题现在把它染成实心黑；按用户要求改成空心（仅黑色描边）。
+    private static volatile int SELECT_HANDLE1 = 0x7f0901f8; // id/dot1
+    private static volatile int SELECT_HANDLE2 = 0x7f0901f9; // id/dot2
+    // 标注条顶部样式图标所在的 ColorTemplate：图标位图与灰色线条要压成纯黑，
+    // 但选中态的淡灰/淡蓝底色必须保留。
+    private static volatile int sColorTemplateDrawDepth = 0;
+    private static final java.util.WeakHashMap<android.graphics.Bitmap, Boolean>
+            sTintedStyleIcons = new java.util.WeakHashMap<android.graphics.Bitmap, Boolean>();
+    private static final Paint sIconBlackPaint = new Paint(
+            Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    static {
+        sIconBlackPaint.setColorFilter(new android.graphics.PorterDuffColorFilter(
+                BLACK, android.graphics.PorterDuff.Mode.SRC_IN));
+    }
     // 颜色选择器：预制色块与预览，必须保留原色（FFFFFF 不能被改成黑色）
     private static final int[] COLOR_SWATCH_IDS = {
             0x7f09012d, 0x7f090131, 0x7f090133,
@@ -184,6 +209,13 @@ public final class EInkTheme {
             0x7f090137, 0x7f090138, 0x7f090139,
             0x7f0904b1, 0x7f09018c, 0x7f0904d7,
             0x7f0904ce, 0x7f0904cf, 0x7f0906d1
+    };
+    // 高亮设置弹窗（highlight_pop.xml）里的功能色块：App 用 setBackgroundColor 动态设
+    // 当前高亮色（彩色）。按用户要求还原原生：保留这些彩色、不加黑白框。
+    // color1~color4 = 0x7f09018d~190（四个样式预览框），View2~View4 = 0x7f090030~032。
+    private static final int[] HL_PRESET_IDS = {
+            0x7f09018d, 0x7f09018e, 0x7f09018f, 0x7f090190,
+            0x7f090030, 0x7f090031, 0x7f090032
     };
     // 抽屉底部四个按钮外面已经有整排的方框，按钮自身不要再描边。
     // 用负数当 SparseArray key，避免和 App 自己用资源 id 当 key 的 tag 冲突。
@@ -314,7 +346,7 @@ public final class EInkTheme {
         XC_MethodHook bgColorHook = new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam p) {
                 View v = (View) p.thisObject;
-                if (isColorSwatch(v)) return;
+                if (isColorSwatch(v) || isHlPreset(v.getId())) return;
                 // 多选（ActionMode）顶栏：App 用 getSelectedBarColor() 设深色底 + 白图标，
                 // 主题把图标统一染黑后就变成「全黑看不见」。强制白底让黑图标可见，
                 // 与整体白底黑字的墨水屏风格一致（普通态本来就是白底，不受影响）。
@@ -327,7 +359,7 @@ public final class EInkTheme {
         XC_MethodHook bgHook = new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam p) {
                 View v = (View) p.thisObject;
-                if (isColorSwatch(v)) return;
+                if (isColorSwatch(v) || isHlPreset(v.getId())) return;
                 p.args[0] = bgDrawable((Drawable) p.args[0], v);
             }
         };
@@ -336,7 +368,8 @@ public final class EInkTheme {
 
         XC_MethodHook bgTintHook = new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam p) {
-                if (isColorSwatch((View) p.thisObject)) return;
+                if (isColorSwatch((View) p.thisObject)
+                        || isHlPreset(((View) p.thisObject).getId())) return;
                 try {
                     ColorStateList l = (ColorStateList) p.args[0];
                     if (l != null && isChromatic(l.getDefaultColor())) {
@@ -721,6 +754,82 @@ public final class EInkTheme {
                 View.class, int.class, int.class, popupHook);
         tryHook(cl, "android.widget.PopupWindow", "showAsDropDown",
                 View.class, int.class, int.class, int.class, popupHook);
+
+        // 标注条顶部的五个文字样式图标：ColorTemplate 用位图 + 灰线绘制。
+        // 只在它的 onDraw 期间把图标位图染纯黑、灰色线条压黑；选中态底色由
+        // getHighlightColor() 绘制，不匹配下面两个颜色，保持现在的淡灰/淡蓝。
+        tryHook(cl, "com.flyersoft.views.ColorTemplate", "onDraw", Canvas.class,
+                new XC_MethodHook() {
+                    @Override protected void beforeHookedMethod(MethodHookParam p) {
+                        sColorTemplateDrawDepth++;
+                        try {
+                            Object v = p.thisObject;
+                            // 10.9 混淆为 n / o；10.8 仍叫 fontBm / tipBm。
+                            tintStyleIconField(v, "n");
+                            tintStyleIconField(v, "o");
+                            tintStyleIconField(v, "fontBm");
+                            tintStyleIconField(v, "tipBm");
+                        } catch (Throwable ignored) {}
+                    }
+                    @Override protected void afterHookedMethod(MethodHookParam p) {
+                        if (sColorTemplateDrawDepth > 0) sColorTemplateDrawDepth--;
+                    }
+                });
+        hook(cl, "android.graphics.Paint", "setColor", int.class, new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (sColorTemplateDrawDepth <= 0) return;
+                int c = (Integer) p.args[0];
+                // 日间图标/下划线/删除线/波浪线 = 0xEE757575；夜间 = 0x88FFFFFF。
+                // 选中底色的淡灰 0x33AAAAAA / 0x44CCCCCC 与高亮色都不在此列。
+                if (c == 0xEE757575 || c == 0x88FFFFFF) p.args[0] = BLACK;
+            }
+        });
+        XC_MethodHook styleIconBitmapHook = new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                if (sColorTemplateDrawDepth <= 0) return;
+                int last = p.args.length - 1;
+                if (last >= 0 && p.args[last] == null) p.args[last] = sIconBlackPaint;
+            }
+        };
+        hook(cl, "android.graphics.Canvas", "drawBitmap",
+                android.graphics.Bitmap.class, android.graphics.Rect.class,
+                android.graphics.Rect.class, Paint.class, styleIconBitmapHook);
+        hook(cl, "android.graphics.Canvas", "drawBitmap",
+                android.graphics.Bitmap.class, android.graphics.Rect.class,
+                android.graphics.RectF.class, Paint.class, styleIconBitmapHook);
+        hook(cl, "android.graphics.Canvas", "drawBitmap",
+                android.graphics.Bitmap.class, float.class, float.class,
+                Paint.class, styleIconBitmapHook);
+        // 图标位图在 ColorTemplate.onDraw 内部按需重新 decode，字段染色会被覆盖；
+        // 直接在解码源头把这四个图标资源压黑（decodeStream 钩子已验证可挂）。
+        int[] ids = new int[] { 0x7f08017e, 0x7f08017f, 0x7f0802e2, 0x7f0802e3 };
+        try {
+            Class<?> s4 = Class.forName("w2.S4", false, cl);
+            ids = new int[] {
+                    s4.getField("font_t").getInt(null),
+                    s4.getField("font_t2").getInt(null),
+                    s4.getField("tip_share").getInt(null),
+                    s4.getField("tip_share2").getInt(null) };
+        } catch (Throwable ignored) {}
+        final int[] styleIconResIds = ids;
+        XC_MethodHook styleIconDecodeHook = new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam p) {
+                try {
+                    int id = (Integer) p.args[1];
+                    boolean hit = false;
+                    for (int r : styleIconResIds) if (r != 0 && r == id) { hit = true; break; }
+                    if (!hit) return;
+                    Bitmap bmp = (Bitmap) p.getResult();
+                    if (bmp == null || bmp.isRecycled() || bmp.getWidth() <= 0) return;
+                    p.setResult(tintBitmapBlack(bmp));
+                } catch (Throwable ignored) {}
+            }
+        };
+        hook(cl, "android.graphics.BitmapFactory", "decodeResource",
+                Resources.class, int.class, styleIconDecodeHook);
+        hook(cl, "android.graphics.BitmapFactory", "decodeResource",
+                Resources.class, int.class, BitmapFactory.Options.class, styleIconDecodeHook);
+
         // 设置页是 ActivityMain 内部视图切换（不触发 onResume），
         // 靠 View 附着到窗口时补一次扫描；250ms 节流避免反复遍历。
         hook(cl, "android.view.View", "onAttachedToWindow", new XC_MethodHook() {
@@ -767,6 +876,15 @@ public final class EInkTheme {
                 VIS_FONT_WEIGHT = lookup(res, "weightTv", "id", VIS_FONT_WEIGHT);
                 CATALOG_BOTTOM_TOOLBAR = lookup(res, "bottomToolbar", "id",
                         CATALOG_BOTTOM_TOOLBAR);
+                HIGHLIGHT_BAR = lookup(res, "HighlightBar", "id", HIGHLIGHT_BAR);
+                HIGHLIGHT_BAR2 = lookup(res, "HighlightBar2", "id", HIGHLIGHT_BAR2);
+                HIGHLIGHT_HB0 = lookup(res, "hb0", "id", HIGHLIGHT_HB0);
+                HIGHLIGHT_HB1 = lookup(res, "hb1", "id", HIGHLIGHT_HB1);
+                HIGHLIGHT_HB2 = lookup(res, "hb2", "id", HIGHLIGHT_HB2);
+                HIGHLIGHT_HB3 = lookup(res, "hb3", "id", HIGHLIGHT_HB3);
+                HIGHLIGHT_SHARE = lookup(res, "shareTv", "id", HIGHLIGHT_SHARE);
+                SELECT_HANDLE1 = lookup(res, "dot1", "id", SELECT_HANDLE1);
+                SELECT_HANDLE2 = lookup(res, "dot2", "id", SELECT_HANDLE2);
                 DRAWER_OPT_TV = lookup(res, "optionsTv", "id", DRAWER_OPT_TV);
                 DRAWER_ABOUT_TV = lookup(res, "aboutTv", "id", DRAWER_ABOUT_TV);
                 DRAWER_DAY_TV = lookup(res, "dayTv", "id", DRAWER_DAY_TV);
@@ -935,7 +1053,25 @@ public final class EInkTheme {
             return;
         }
         if (id == FAB_ICON) { fixFabIcon(v); return; }
-        if (isColorSwatch(v)) return; // 调色板 / 颜色预览：保留真实颜色
+        // 高亮设置弹窗的功能色块：App 动态设原生彩色，跳过通用加框/染色。
+        if (isHlPreset(id)) return;
+        if (isColorSwatch(v)) {
+            // 调色板色块：真实颜色由 App 用 setImageDrawable(new ColorDrawable) 画在
+            // ImageDrawable 上。inflate 时 background(@drawable/my_list_selector) 先于 id
+            // 设置，已被通用 bgDrawable 污染成黑底椭圆框、盖住真实色块。这里（id 已就绪）
+            // 直接清掉 background 和 tint，让真实颜色透出来。不能用 setBackgroundColor ——
+            // AppCompatImageView(l.w) 的 setBackgroundDrawable 会重新套 backgroundTint 染黑。
+            if (v instanceof ImageView) {
+                ImageView iv = (ImageView) v;
+                iv.setBackground(null);
+                iv.setColorFilter(null);
+                try {
+                    iv.setBackgroundTintList(null);
+                    iv.setImageTintList(null);
+                } catch (Throwable ignored) {}
+            }
+            return;
+        }
         if (id == PRIOR_B2 || id == NEXT_B2) { fixReaderArrow(v); return; }
         if (id == TXT_SEEK) { fixReaderSeekBar(v); return; }
         if (id == TXT_PERCENT && v instanceof TextView) {
@@ -1462,6 +1598,23 @@ public final class EInkTheme {
         if (isFab(iv)) return;
         Drawable d = iv.getDrawable();
         if (d == null) return;
+        // 选中文字范围的两个角标：不要走通用 SRC_IN 实心染色，改成空心黑描边。
+        if (isSelectionHandle(iv)) {
+            if (d instanceof HollowHandleDrawable) {
+                iv.setColorFilter(null);
+                iv.setImageTintList(null);
+                return;
+            }
+            int w = d.getIntrinsicWidth() > 0 ? d.getIntrinsicWidth()
+                    : dp(iv.getResources(), 24);
+            int h = d.getIntrinsicHeight() > 0 ? d.getIntrinsicHeight()
+                    : dp(iv.getResources(), 29);
+            iv.setColorFilter(null);
+            iv.setImageTintList(null);
+            iv.setImageDrawable(new HollowHandleDrawable(
+                    w, h, iv.getId() == SELECT_HANDLE1));
+            return;
+        }
         if (d instanceof BadgeOutlineDrawable) {
             iv.setColorFilter(null);
             return;
@@ -1746,19 +1899,84 @@ public final class EInkTheme {
         }
     }
 
-    /** 一律强制纯黑的文字：抽屉底部四个标签 + 书架/文件列表的书名。 */
+    /** 一律强制纯黑的文字：抽屉底部四个标签 + 书架/文件列表的书名 + 标注条文字。 */
     private static boolean isForceBlackLabel(int id) {
         return isDrawerBottomLabel(id) || id == BOOK_NAME_TV || id == SHELF_NAME_TV
-                || id == FILE_DATE_TV || id == TXT_PERCENT;
+                || id == FILE_DATE_TV || id == TXT_PERCENT || isHighlightLabel(id);
+    }
+
+    /** 标注条上的 T / 下划线 / 删除线 / 波浪线 / 分享等文字或图标标签。 */
+    private static boolean isHighlightLabel(int id) {
+        return id == HIGHLIGHT_HB0 || id == HIGHLIGHT_HB1 || id == HIGHLIGHT_HB2
+                || id == HIGHLIGHT_HB3 || id == HIGHLIGHT_SHARE;
+    }
+
+    /** 选中文字范围两端的系统水滴角标（dot1 / dot2）。 */
+    private static boolean isSelectionHandle(View v) {
+        if (v == null) return false;
+        int id = v.getId();
+        return id == SELECT_HANDLE1 || id == SELECT_HANDLE2;
+    }
+
+    /**
+     * 把 ColorTemplate 的图标位图压成「高对比纯黑」：颜色置黑，并把 alpha 归一化，
+     * 让最不透明处达到 255。分享图标 tip_share2 原生最大 alpha 只有 172，
+     * 若只保留 alpha 会因半透明而显灰；其余图标最大 alpha 224 同理。
+     * 选中底色是另外用 drawRoundRect 画的，不受这里影响。
+     */
+    private static android.graphics.Bitmap tintBitmapBlack(android.graphics.Bitmap b) {
+        int w = b.getWidth(), h = b.getHeight();
+        android.graphics.Bitmap out = android.graphics.Bitmap.createBitmap(
+                w, h, android.graphics.Bitmap.Config.ARGB_8888);
+        int[] px = new int[w * h];
+        b.getPixels(px, 0, w, 0, 0, w, h);
+        int maxA = 0;
+        for (int i = 0; i < px.length; i++) {
+            int a = (px[i] >>> 24) & 0xFF;
+            if (a > maxA) maxA = a;
+        }
+        float scale = maxA > 0 ? 255f / maxA : 1f;
+        if (scale > 3f) scale = 3f;
+        for (int i = 0; i < px.length; i++) {
+            int a = (px[i] >>> 24) & 0xFF;
+            px[i] = a == 0 ? 0 : (Math.min(255, Math.round(a * scale)) << 24);
+        }
+        out.setPixels(px, 0, w, 0, 0, w, h);
+        return out;
+    }
+
+    private static void tintStyleIconField(Object view, String fieldName) {
+        try {
+            java.lang.reflect.Field f = view.getClass().getField(fieldName);
+            android.graphics.Bitmap b = (android.graphics.Bitmap) f.get(view);
+            if (b == null || b.isRecycled() || b.getWidth() <= 0 || b.getHeight() <= 0) return;
+            if (sTintedStyleIcons.containsKey(b)) return;
+            android.graphics.Bitmap out = tintBitmapBlack(b);
+            f.set(view, out);
+            sTintedStyleIcons.put(b, Boolean.TRUE);
+            sTintedStyleIcons.put(out, Boolean.TRUE);
+        } catch (Throwable ignored) {}
     }
 
     /** 颜色选择器里的色块必须保留原色，否则 FFFFFF 会被改成黑、调色板全黑。 */
-    private static boolean isColorSwatch(View v) {
-        if (v == null) return false;
-        int id = v.getId();
+    private static boolean isColorSwatchId(int id) {
         for (int i = 0; i < COLOR_SWATCH_IDS.length; i++) {
             if (id == COLOR_SWATCH_IDS[i]) return true;
         }
+        return false;
+    }
+
+    /** 高亮设置弹窗里的功能色块：保留 App 设的原生彩色，不加黑白框。 */
+    private static boolean isHlPreset(int id) {
+        for (int i = 0; i < HL_PRESET_IDS.length; i++) {
+            if (id == HL_PRESET_IDS[i]) return true;
+        }
+        return false;
+    }
+
+    private static boolean isColorSwatch(View v) {
+        if (v == null) return false;
+        if (isColorSwatchId(v.getId())) return true;
         String n = v.getClass().getName();
         return n.contains("ColorPickerView") || n.contains("ColorTemplate");
     }
@@ -1787,6 +2005,12 @@ public final class EInkTheme {
         // 整串以带连字符的 "Ext-SdCard" 开头（不是 ExtSdCard），括号里的绝对路径是
         // 灰色 ForegroundColorSpan，必须命中后交给 blackenForegroundSpans 压成纯黑。
         if (s.startsWith("ExtSdCard") || s.startsWith("Ext-SdCard")) return true;
+        // 高亮设置弹窗里的三个复选项（用户要求纯黑，避免 App 重设成灰白）：
+        // 使用最后标注类型来高亮文字(&TS) / 允许长按+拖动操作直接标注文本 /
+        // 高亮显示本书所有的 …
+        if (s.startsWith("使用最后标注类型来高亮文字")
+                || s.startsWith("允许长按+拖动操作直接标注文本")
+                || s.startsWith("高亮显示本书所有的")) return true;
         return s.contains("剩余") || s.contains("全部:") || s.contains("全部：")
                 || (s.startsWith("+") && s.contains("选项"))
                 || s.equals("(选项)") || s.equals("选项");
@@ -2304,6 +2528,23 @@ public final class EInkTheme {
                 || Boolean.TRUE.equals(v.getTag(TAG_KEY_CAT_TOOLBAR)))) {
             return new ColorDrawable(Color.TRANSPARENT);
         }
+        // 阅读页长按文字的标注条：原生 background 是 @drawable/hbar 深灰 9-patch，
+        // 主题把白字/白图标压黑后黑底黑字不可读。按用户要求换成白底黑描边圆角框；
+        // 色块由 isColorSwatch 豁免，两个 DotImageView 保持原生纯黑。
+        if (v != null && v.getId() == HIGHLIGHT_BAR) {
+            GradientDrawable g = new GradientDrawable();
+            g.setShape(GradientDrawable.RECTANGLE);
+            g.setCornerRadius(dp(v.getResources(), 6));
+            g.setColor(WHITE);
+            g.setStroke(Math.max(2, dp(v.getResources(), 1)), BLACK);
+            try {
+                android.graphics.Rect pad = new android.graphics.Rect();
+                if (d.getPadding(pad)) {
+                    g.setPadding(pad.left, pad.top, pad.right, pad.bottom);
+                }
+            } catch (Throwable ignored) {}
+            return g;
+        }
         // 多选顶栏背景：无论 App 设成什么深色，都压成纯白底（无描边）。
         // 否则主题把白图标染黑后会黑底黑字看不见。
         // 「文件夹快速访问列表」底部按钮：已设纯白底，原样透传，别被通用加框/去灰底覆盖。
@@ -2507,12 +2748,16 @@ public final class EInkTheme {
      * 颜色来自书籍内置 CSS（如蓝色 #4xx），不走 TextView.setTextColor，模块通用文本
      * 黑白化够不到。这里在 MRTextView.onDraw 期间拦截：
      *  ① before：把该 View 的 TextPaint（公开字段 N）当前色压黑；
-     *  ② Paint.setColor 在 onDraw 期间把彩色压黑（覆盖布局按 Span 逐段设色的路径）。
-     * 正文原本就是黑字，压黑无副作用；仅彩色的标题/链接文字被改黑，符合墨水屏目标。
-     * 用深度计数而非 boolean，避免嵌套 onDraw 提前清零；找到类才装 hook。
+     *  ② Paint.setColor 只压「字段 N 这个 TextPaint」的颜色，覆盖布局按 Span 逐段设色。
+     * 关键：不能把 onDraw 期间所有 Paint 都压黑——高亮 / 下划线等由独立新建 Paint 用
+     * NoteInfo.highlightColor 设色，旧实现会把用户选的高亮色连带压成纯黑。
+     * 用栈保存嵌套 onDraw 的 TextPaint，避免多层 View 绘制时互相串色。
      */
     private static volatile int sTitleDrawDepth = 0;
+    private static final java.util.ArrayList<android.graphics.Paint> sTitlePaints =
+            new java.util.ArrayList<android.graphics.Paint>();
     private static void hookChapterTitle(ClassLoader cl) {
+        sTitlePaints.clear();
         String mrt = null;
         try {
             Class<?> c = Class.forName("com.flyersoft.staticlayout.MRTextView", false, cl);
@@ -2526,23 +2771,34 @@ public final class EInkTheme {
         XC_MethodHook drawHook = new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam p) {
                 sTitleDrawDepth++;
+                android.graphics.Paint tp = null;
                 try {
                     Object v = p.thisObject;
                     java.lang.reflect.Field f = v.getClass().getField("N");
-                    Object tp = f.get(v);
-                    if (tp instanceof android.graphics.Paint) {
-                        ((android.graphics.Paint) tp).setColor(BLACK);
+                    Object o = f.get(v);
+                    if (o instanceof android.graphics.Paint) {
+                        tp = (android.graphics.Paint) o;
+                        tp.setColor(BLACK);
                     }
                 } catch (Throwable ignored) {}
+                sTitlePaints.add(tp);
             }
             @Override protected void afterHookedMethod(MethodHookParam p) {
                 if (sTitleDrawDepth > 0) sTitleDrawDepth--;
+                try {
+                    if (!sTitlePaints.isEmpty()) {
+                        sTitlePaints.remove(sTitlePaints.size() - 1);
+                    }
+                } catch (Throwable ignored) {}
             }
         };
         hook(cl, cls, "onDraw", android.graphics.Canvas.class, drawHook);
         hook(cl, "android.graphics.Paint", "setColor", int.class, new XC_MethodHook() {
             @Override protected void beforeHookedMethod(MethodHookParam p) {
-                if (sTitleDrawDepth <= 0) return;
+                if (sTitleDrawDepth <= 0 || sTitlePaints.isEmpty()) return;
+                android.graphics.Paint cur = sTitlePaints.get(sTitlePaints.size() - 1);
+                // 只动正文 TextPaint；高亮 / 下划线等独立 Paint 必须保留用户选的颜色。
+                if (cur == null || p.thisObject != cur) return;
                 int c = (Integer) p.args[0];
                 // 只压彩色（含纯白：防止白字在白底看不见）；黑/灰保持。
                 if (isChromatic(c) || lum(c) > 200) p.args[0] = BLACK;
@@ -2663,6 +2919,68 @@ public final class EInkTheme {
         @Override public void setAlpha(int a) {}
         @Override public void setColorFilter(ColorFilter cf) {}
         @Override public int getOpacity() { return PixelFormat.OPAQUE; }
+    }
+
+    /**
+     * 选中文字范围的两个角标：透明填充 + 纯黑描边水滴（原生是实心蓝水滴，
+     * 主题原来又把它染成实心黑）。保留原生 96x116 比例，只画外轮廓。
+     */
+    private static class HollowHandleDrawable extends Drawable {
+        private final int intrinsicW;
+        private final int intrinsicH;
+        private final boolean alignLeft;
+        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        HollowHandleDrawable(int w, int h, boolean alignLeft) {
+            intrinsicW = w > 0 ? w : 48;
+            intrinsicH = h > 0 ? h : 58;
+            this.alignLeft = alignLeft;
+            stroke.setColor(BLACK);
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeWidth(Math.max(2f, intrinsicW * 0.03f));
+            stroke.setStrokeJoin(Paint.Join.ROUND);
+            stroke.setStrokeCap(Paint.Cap.ROUND);
+        }
+
+        @Override public void draw(Canvas c) {
+            Rect r = getBounds();
+            float sw = stroke.getStrokeWidth();
+            float l = r.left + sw / 2f, t = r.top + sw / 2f;
+            float rr = r.right - sw / 2f, b = r.bottom - sw / 2f;
+            float w = rr - l, h = b - t;
+            if (w <= 0 || h <= 0) return;
+            // 原生 ImageView bounds 是 96×116；缩小到 50% 宽 / 62% 高，
+            // 并整体上移贴住文字，避免角标过大、离文字太远。
+            float bw = w * 0.50f;
+            float bh = h * 0.62f;
+            float cx = alignLeft ? l + bw * 0.5f : rr - bw * 0.5f;
+            float bl = cx - bw * 0.5f;
+            float br = cx + bw * 0.5f;
+            float bt = t + h * 0.06f;
+            float bb = bt + bh;
+            float shoulder = bt + bh * 0.24f;
+            float rad = Math.min(bw * 0.28f, (bb - shoulder) * 0.45f);
+            android.graphics.Path p = new android.graphics.Path();
+            p.moveTo(cx, bt);
+            p.lineTo(bl + bw * 0.82f, shoulder);
+            p.lineTo(br - rad, shoulder);
+            p.quadTo(br, shoulder, br, shoulder + rad);
+            p.lineTo(br, bb - rad);
+            p.quadTo(br, bb, br - rad, bb);
+            p.lineTo(bl + rad, bb);
+            p.quadTo(bl, bb, bl, bb - rad);
+            p.lineTo(bl, shoulder + rad);
+            p.quadTo(bl, shoulder, bl + rad, shoulder);
+            p.lineTo(bl + bw * 0.18f, shoulder);
+            p.close();
+            c.drawPath(p, stroke);
+        }
+
+        @Override public int getIntrinsicWidth() { return intrinsicW; }
+        @Override public int getIntrinsicHeight() { return intrinsicH; }
+        @Override public void setAlpha(int a) {}
+        @Override public void setColorFilter(ColorFilter cf) {}
+        @Override public int getOpacity() { return PixelFormat.TRANSPARENT; }
     }
 
     /** 文件夹图标：白底 + 纯黑矩形描边 + 空心文件夹（bounds 由 App setBounds 提供）。 */
