@@ -191,6 +191,12 @@ public final class EInkTheme {
     // 主题现在把它染成实心黑；按用户要求改成空心（仅黑色描边）。
     private static volatile int SELECT_HANDLE1 = 0x7f0901f8; // id/dot1
     private static volatile int SELECT_HANDLE2 = 0x7f0901f9; // id/dot2
+    // PDF 设置选项「视图」卡片顶部三个预览框（pref_pdf.xml）：示意图 ImageView 没有 id，
+    // 旁边的点击/选中层是 id/flip0~flip2。预览框所在 FrameLayout 必然包含其一，
+    // 以此识别整组示意图（含 flip 自身），不做通用 SRC_IN 染色。
+    private static volatile int FLIP0 = 0x7f09026d;
+    private static volatile int FLIP1 = 0x7f09026e;
+    private static volatile int FLIP2 = 0x7f09026f;
     // 标注条顶部样式图标所在的 ColorTemplate：图标位图与灰色线条要压成纯黑，
     // 但选中态的淡灰/淡蓝底色必须保留。
     private static volatile int sColorTemplateDrawDepth = 0;
@@ -453,7 +459,7 @@ public final class EInkTheme {
                 try {
                     if (p.thisObject instanceof View) {
                         View v = (View) p.thisObject;
-                        if (isFab(v) || isColorSwatch(v)) return;
+                        if (isFab(v) || isColorSwatch(v) || isPdfViewPreview(v)) return;
                         if (v.getId() == PRIOR_B2 || v.getId() == NEXT_B2) {
                             p.args[0] = ColorStateList.valueOf(BLACK);
                             return;
@@ -479,7 +485,7 @@ public final class EInkTheme {
                 try {
                     if (p.thisObject instanceof View) {
                         View v = (View) p.thisObject;
-                        if (isFab(v) || isColorSwatch(v)) return;
+                        if (isFab(v) || isColorSwatch(v) || isPdfViewPreview(v)) return;
                         if (v.getId() == PRIOR_B2 || v.getId() == NEXT_B2) {
                             p.args[0] = BLACK;
                             return;
@@ -501,6 +507,7 @@ public final class EInkTheme {
                         ImageView iv = (ImageView) p.thisObject;
                         if (iv.getId() == FAB_ICON || iv.getId() == PRIOR_B2
                                 || iv.getId() == NEXT_B2 || isColorSwatch(iv)) return;
+                        if (isPdfViewPreview(iv)) return;
                         fixImageView(iv);
                     } else if (p.thisObject instanceof TextView) {
                         for (Object a : p.args) {
@@ -885,6 +892,9 @@ public final class EInkTheme {
                 HIGHLIGHT_SHARE = lookup(res, "shareTv", "id", HIGHLIGHT_SHARE);
                 SELECT_HANDLE1 = lookup(res, "dot1", "id", SELECT_HANDLE1);
                 SELECT_HANDLE2 = lookup(res, "dot2", "id", SELECT_HANDLE2);
+                FLIP0 = lookup(res, "flip0", "id", FLIP0);
+                FLIP1 = lookup(res, "flip1", "id", FLIP1);
+                FLIP2 = lookup(res, "flip2", "id", FLIP2);
                 DRAWER_OPT_TV = lookup(res, "optionsTv", "id", DRAWER_OPT_TV);
                 DRAWER_ABOUT_TV = lookup(res, "aboutTv", "id", DRAWER_ABOUT_TV);
                 DRAWER_DAY_TV = lookup(res, "dayTv", "id", DRAWER_DAY_TV);
@@ -1595,7 +1605,15 @@ public final class EInkTheme {
     }
 
     private static void fixImageView(ImageView iv) {
+        fixImageView(iv, false);
+    }
+
+    private static void fixImageView(ImageView iv, boolean afterLayout) {
         if (isFab(iv)) return;
+        // PDF 视图预览框（三个示意图 + flip0/1/2 选中层）：插图不是图标，不能被
+        // SRC_IN 压成纯黑。此前在 inflate / 首次扫描时 getWidth() 仍为 0，
+        // 绕过了下面「>110px 跳过」的大图判断 → 整块变黑且后续扫描不再清除。
+        if (isPdfViewPreview(iv)) return;
         Drawable d = iv.getDrawable();
         if (d == null) return;
         // 选中文字范围的两个角标：不要走通用 SRC_IN 实心染色，改成空心黑描边。
@@ -1675,8 +1693,41 @@ public final class EInkTheme {
                 return;
             }
         }
-        if (isCoverView(iv) || iv.getWidth() > 110 || iv.getHeight() > 110) return;
+        // 未完成布局时 getWidth()/getHeight() 还是 0，会绕过上面「>110px 跳过」的
+        // 大图判断并把整张图压成 SRC_IN 纯黑剪影（PDF 视图预览 146x192 / 240x192
+        // 就是在 inflate 的 setImageDrawable 阶段（parent 还是 null）被染黑的）。
+        // 不能直接丢弃：阅读工具栏底部六图标是代码动态 new ImageView + setImageResource
+        // （无 id、宽度约 114px），丢弃会漏染（v2.6 首发就因此让工具栏图标发灰）。
+        // 处理：未布局先挂一次布局完成回调；布局后补染且不再套 110px 阈值——
+        // 还原 v2.6 之前「未布局调用即染黑」的行为，PDF 预览届时已被 isPdfViewPreview
+        // 豁免、真实封面仍被 isCoverView 排除。
+        if (iv.getWidth() <= 0 || iv.getHeight() <= 0) {
+            scheduleFixAfterLayout(iv);
+            return;
+        }
+        if (isCoverView(iv)) return;
+        if (!afterLayout && (iv.getWidth() > 110 || iv.getHeight() > 110)) return;
         iv.setColorFilter(BLACK, PorterDuff.Mode.SRC_IN);
+    }
+
+    private static final java.util.WeakHashMap<ImageView, Boolean> sPendingLayoutFix =
+            new java.util.WeakHashMap<ImageView, Boolean>();
+
+    private static void scheduleFixAfterLayout(final ImageView iv) {
+        if (sPendingLayoutFix.containsKey(iv)) return;
+        sPendingLayoutFix.put(iv, Boolean.TRUE);
+        iv.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override public void onLayoutChange(View v, int l, int t, int r, int b,
+                                                 int ol, int ot, int or, int ob) {
+                try {
+                    if (v.getWidth() > 0 && v.getHeight() > 0) {
+                        v.removeOnLayoutChangeListener(this);
+                        sPendingLayoutFix.remove(iv);
+                        fixImageView(iv, true);
+                    }
+                } catch (Throwable ignored) {}
+            }
+        });
     }
 
     /**
@@ -1909,6 +1960,18 @@ public final class EInkTheme {
     private static boolean isHighlightLabel(int id) {
         return id == HIGHLIGHT_HB0 || id == HIGHLIGHT_HB1 || id == HIGHLIGHT_HB2
                 || id == HIGHLIGHT_HB3 || id == HIGHLIGHT_SHARE;
+    }
+
+    private static boolean isPdfViewPreview(View v) {
+        if (!(v instanceof ImageView)) return false;
+        android.view.ViewParent p = v.getParent();
+        if (!(p instanceof ViewGroup)) return false;
+        ViewGroup g = (ViewGroup) p;
+        for (int i = 0; i < g.getChildCount(); i++) {
+            int cid = g.getChildAt(i).getId();
+            if (cid == FLIP0 || cid == FLIP1 || cid == FLIP2) return true;
+        }
+        return false;
     }
 
     /** 选中文字范围两端的系统水滴角标（dot1 / dot2）。 */

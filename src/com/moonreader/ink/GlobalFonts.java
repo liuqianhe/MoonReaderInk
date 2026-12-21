@@ -1,11 +1,8 @@
 package com.moonreader.ink;
 
-import android.content.SharedPreferences;
-import android.content.res.Resources;
-
 import java.io.File;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -27,7 +24,8 @@ import de.robv.android.xposed.XposedHelpers;
  *   ② A.getAssetFonts()                          —— assets 里的字体
  *   ③ A.outerFontsFolder                         —— 用户指定字体目录（保留）
  *   ④ A.SYSTEM_FONT_PATH (/system/fonts)         —— 系统字体
- * 开关打开后：①② 返回空、④ 的结果从列表里移除，只剩 ③。
+ * 开关打开后：10.9 在 Y1() 结束后直接按用户目录重建静态字体列表 L（只留 ③，
+ * 真实存在的 .ttf/.otf/.ttc）；10.8 旧类仍走「①② 返回空、④ 从结果剔除」。
  * 开关读取仍走「系统属性 > 内嵌面板 prefs > 模块设置页 prefs > 默认开启」。
  */
 public final class GlobalFonts {
@@ -107,7 +105,10 @@ public final class GlobalFonts {
      * 10.9（z2.l）字体列表构建路径：
      *   Y1(String) → 依次塞入 ① getTextArray(array/font_faces) ② assets/fonts
      *               ③ /system/fonts ④ 用户指定目录，结果放在静态字段 L。
-     * 所以：拦 getTextArray 让①空；Y1 之后把②③从 L 里剔除，只留④。
+     * 注意：App 的 Y1 只有 pb=true 才会把用户目录加进 L；pb=false 时 L 全是
+     * 内置/assets/系统字体。所以不能从 L 里筛用户字体（交集会是空），
+     * 正确做法是 Y1 之后清空 L，只装入入参目录里真实存在的字体文件名（排序）。
+     * getTextArray 仍返回空数组（隐藏内置字体名，兜底其它读取 font_faces 的地方）。
      */
     private static final class FontHooks109 {
         static void install(ClassLoader cl, Class<?> fontClass) {
@@ -127,22 +128,32 @@ public final class GlobalFonts {
             }
             XposedHelpers.findAndHookMethod(FONT_CLASS_109, cl, "Y1", String.class,
                     new XC_MethodHook() {
+                        @SuppressWarnings("unchecked")
                         @Override protected void afterHookedMethod(MethodHookParam p) {
                             try {
                                 java.lang.reflect.Field f = fontClass.getField("L");
                                 f.setAccessible(true);
                                 Object raw = f.get(null);
                                 if (!(raw instanceof List)) return;
-                                List<?> list = (List<?>) raw;
-                                Set<String> block = blockedNames(fontClass);
+                                List<String> list = (List<String>) raw;
+                                // 字体选择页的数据源就是静态字段 L，Y1 负责重建它。
+                                // 需求：屏蔽系统字体 + App 自带字体，只保留用户指定目录里的字体。
+                                // 关键点：pb=false 时 App 的 Y1 压根不把用户目录字体加进 L，
+                                // 所以「从 L 里筛用户字体」会得到空列表。正确做法是重建 L：
+                                // 直接清空，只装入用户目录里真实存在的字体文件名（排序后）。
+                                // 这样无论内置字体名数组 / assets 字体 / /system/fonts 是否被 App
+                                // 加进 L，最终都只剩用户目录字体。
+                                // 就地改同一个 ArrayList（App 的 ArrayAdapter 可能持有该引用），
+                                // 先在外部分配/排序完再替换内容，缩短空列表窗口。
+                                List<String> sorted = new ArrayList<String>(
+                                        userFontNames(p.args[0]));
+                                Collections.sort(sorted);
                                 int before = list.size();
-                                for (int i = list.size() - 1; i >= 0; i--) {
-                                    Object o = list.get(i);
-                                    if (o instanceof String && block.contains(o)) list.remove(i);
-                                }
-                                XposedBridge.log(TAG + ": filtered " + list.size()
-                                        + " fonts (removed " + (before - list.size())
-                                        + " system/asset fonts)");
+                                list.clear();
+                                list.addAll(sorted);
+                                XposedBridge.log(TAG + ": rebuilt L=" + list.size()
+                                        + " fonts (was " + before + ", only user dir "
+                                        + String.valueOf(p.args[0]) + ")");
                             } catch (Throwable t) {
                                 XposedBridge.log(TAG + ": Y1 filter failed: " + t);
                             }
@@ -163,26 +174,22 @@ public final class GlobalFonts {
             }
         }
 
-        /** /system/fonts 下的全部文件名 + assets/fonts 下的字体名。 */
-        private static Set<String> blockedNames(Class<?> fontClass) {
+        /** 用户指定字体目录里真实存在的字体文件名（唯一保留的来源）。 */
+        private static Set<String> userFontNames(Object dirArg) {
             Set<String> names = new HashSet<String>();
+            String dir = dirArg instanceof String ? (String) dirArg : null;
+            if (dir == null || dir.length() == 0) return names;
             try {
-                java.lang.reflect.Field f = fontClass.getField("B9");
-                String path = (String) f.get(null);
-                File[] files = new File(path == null ? "/system/fonts" : path).listFiles();
+                File[] files = new File(dir).listFiles();
                 if (files != null) {
-                    for (File file : files) if (file.isFile()) names.add(file.getName());
+                    for (File file : files) {
+                        if (!file.isFile()) continue;
+                        String n = file.getName().toLowerCase();
+                        if (n.endsWith(".ttf") || n.endsWith(".otf") || n.endsWith(".ttc")) {
+                            names.add(file.getName());
+                        }
+                    }
                 }
-            } catch (Throwable ignored) {}
-            try {
-                Class<?> assets = Class.forName("android.content.res.AssetManager", false,
-                        fontClass.getClassLoader());
-                Object sysRes = Class.forName("android.content.res.Resources", false,
-                        fontClass.getClassLoader()).getMethod("getSystem").invoke(null);
-                Object am = sysRes.getClass().getMethod("getAssets").invoke(sysRes);
-                String[] list = (String[]) assets.getMethod("list", String.class)
-                        .invoke(am, "fonts");
-                if (list != null) names.addAll(Arrays.asList(list));
             } catch (Throwable ignored) {}
             return names;
         }
